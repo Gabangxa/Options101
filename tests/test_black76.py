@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from cryptoptions import DAYS_PER_YEAR, OptionType, greeks, implied_vol, intrinsic, price
+from cryptoptions import DAYS_PER_YEAR, OptionType, delta, greeks, implied_vol, intrinsic, price
 from cryptoptions.black76 import norm_cdf
 
 CASES = [
@@ -54,6 +54,30 @@ def test_greeks_match_finite_differences(f, k, t, v, r, kind):
     ht = min(one_day / 100, t / 1000)
     dt = (price(f, k, t - ht, v, kind, r) - price(f, k, t + ht, v, kind, r)) / (2 * ht)
     assert g.theta == pytest.approx(dt / DAYS_PER_YEAR, rel=1e-4, abs=1e-12)
+
+
+@pytest.mark.parametrize("f,k,t,v,r", CASES + [
+    (100_000.0, 90_000.0, 1e-6, 0.5, 0.0),      # minutes from expiry, in the money
+    (100_000.0, 110_000.0, 1e-6, 0.5, 0.0),     # minutes from expiry, out of the money
+    (100_000.0, 100_000.0, 1e-6, 0.5, 0.0),     # minutes from expiry, at the money
+])
+@pytest.mark.parametrize("kind", ["C", "P"])
+def test_delta_alone_matches_greeks(f, k, t, v, r, kind):
+    assert delta(f, k, t, v, kind, r) == greeks(f, k, t, v, kind, r).delta
+
+
+@pytest.mark.parametrize("f,k", [(110.0, 100.0), (90.0, 100.0), (100.0, 100.0)])
+@pytest.mark.parametrize("kind", ["C", "P"])
+@pytest.mark.parametrize("t,v", [(0.0, 0.5), (0.5, 0.0)])
+def test_delta_alone_at_expiry_and_zero_vol_matches_greeks(f, k, kind, t, v):
+    assert delta(f, k, t, v, kind) == greeks(f, k, t, v, kind).delta
+
+
+def test_delta_alone_rejects_bad_inputs():
+    with pytest.raises(ValueError):
+        delta(-1.0, 100.0, 0.5, 0.5, "C")
+    with pytest.raises(ValueError):
+        delta(100.0, 100.0, 0.5, 0.5, "X")
 
 
 def test_long_option_decays():

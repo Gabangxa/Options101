@@ -122,9 +122,55 @@
           <p class="sub">A strategy you can choose on top of a bought option: hedge it each day with the perpetual future, so that a move in either direction can pay.</p>
           <p class="readout" id="gamma-readout"></p>
           <div class="gamma-history" id="gamma-history"></div>
+          <section class="hedge" id="hedge-sim" aria-labelledby="hedge-title" hidden>
+            <h3 id="hedge-title">Simulate hedging</h3>
+            <p class="sub">What delta-hedging this position with the perpetual future could return after the perpetual's trading fees and funding, against just holding it. Nothing here places trades.</p>
+            <p class="sub" id="hedge-note" hidden>Needs at least a day to expiry: this position expires in less than a day, so there is no whole day left to hedge over.</p>
+            <form class="hedge-form" id="hedge-form" novalidate>
+              <fieldset class="field">
+                <legend>Prices</legend>
+                <div class="seg">
+                  <label><input type="radio" name="hedge-mode" value="simulated" checked> Simulated</label>
+                  <label><input type="radio" name="hedge-mode" value="replay"> Replay recent days</label>
+                </div>
+              </fieldset>
+              <label class="field">Hold for (days)
+                <input type="number" id="hedge-days" min="1" max="30" step="1" value="7">
+              </label>
+              <label class="field">Re-hedge
+                <select id="hedge-rule">
+                  <option value="time:1">Every hour</option>
+                  <option value="time:4">Every 4 hours</option>
+                  <option value="time:8">Every 8 hours</option>
+                  <option value="time:24" selected>Once a day</option>
+                  <option value="band:0.05">Delta drifts ±0.05 per bought option</option>
+                  <option value="band:0.10">Delta drifts ±0.10 per bought option</option>
+                  <option value="band:0.20">Delta drifts ±0.20 per bought option</option>
+                </select>
+              </label>
+              <div class="field" id="hedge-vol-field">
+                <label for="hedge-vol">Volatility (%)</label>
+                <span class="with-hint">
+                  <input type="number" id="hedge-vol" min="5" max="300" step="1" aria-describedby="hedge-vol-hint">
+                  <small id="hedge-vol-hint"></small>
+                </span>
+              </div>
+              <label class="field">Fee per trade (%)
+                <input type="number" id="hedge-fee" min="0" max="1" step="0.005" value="0.055">
+              </label>
+              <label class="field">Funding every 8 hours (%)
+                <input type="number" id="hedge-funding" min="-1" max="1" step="0.005" value="0.01">
+              </label>
+              <button type="submit" class="run" id="hedge-run">Run simulation</button>
+            </form>
+            <p class="sub" id="hedge-assume">Fee and funding are assumptions you can change: 0.055% is Bybit's standard taker fee on USDT perpetuals, and 0.01% every 8 hours is its baseline funding rate. The live funding rate moves with the market and can turn negative.</p>
+            <p class="sr-only" id="hedge-status" aria-live="polite"></p>
+            <div class="hedge-out" id="hedge-out"></div>
+          </section>
           <details><summary>What this means</summary>
             <p>A bought option gains more from a move than it loses from the same move the other way. Each day you would buy or sell the perpetual future so that small price changes no longer move your total. What is left is a gain from how far the price moved, up or down, against the time decay you pay every day.</p>
             <p>Implied volatility is the movement the option prices assume, and your break-even is that number written as a daily move. Realized volatility is how much the price actually moved, measured the same way. When realized beats implied, the daily gains outrun the decay; when it falls short, the decay wins. Nothing here places orders or adds the hedge to your position.</p>
+            <p>The simulator runs that hedge hour by hour, along made-up price paths at a volatility you choose or along the coin's actual hourly moves of the last few days. Held alone, a bought option can lose no more than its premium. Hedged, it can lose more: fees, funding and price moves between re-hedges are losses of their own, on top of the premium.</p>
           </details>
         </div>
       </div>

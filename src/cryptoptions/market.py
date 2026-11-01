@@ -1,4 +1,4 @@
-"""Option chains and daily price history: live from Bybit's public API, or synthetic demo data.
+"""Option chains and daily and hourly price history: live from Bybit's public API, or synthetic demo data.
 
 Both sources return the same ``Chain`` and ``PriceHistory`` shapes so the app
 does not care which one it is talking to. Demo data is priced with the core itself, using a
@@ -24,12 +24,14 @@ from .symbols import from_millis, parse_symbol, year_fraction
 
 BYBIT_URL = "https://api.bybit.com"
 CACHE_SECONDS = 15.0
-# A completed daily candle never changes, and a new one appears once a day at
-# 00:00 UTC, so history can be cached far longer than option prices.
+# A completed candle never changes, and a new one appears only once an hour
+# (hourly) or once a day (daily), so history can be cached far longer than
+# option prices.
 HISTORY_CACHE_SECONDS = 300.0
 # Bybit's "params error". The only kline parameter that varies is the symbol.
 BYBIT_PARAMS_ERROR = 10001
 _DAY_MS = 86_400_000
+_HOUR_MS = 3_600_000
 
 
 @dataclass
@@ -121,23 +123,30 @@ class DailyClose:
     close: float
 
 
+@dataclass(frozen=True)
+class HourlyClose:
+    hour: datetime           # the UTC hour the candle covers, by its start; the close is struck an hour later
+    close: float
+
+
 @dataclass
 class PriceHistory:
     coin: str
     symbol: str              # the USDT perpetual the closes come from
     source: str              # "live" or "demo"
     as_of: datetime
-    closes: list[DailyClose]  # completed days only, oldest first
+    # completed candles only, oldest first: daily from history(), hourly from hourly_history()
+    closes: list[DailyClose] | list[HourlyClose]
 
 
 def perpetual_symbol(coin: str) -> str:
     return f"{coin}USDT"
 
 
-def _check_history_days(days: int) -> None:
-    # Bybit returns at most 1000 candles, and one of them is the forming day.
-    if not 1 <= days <= 999:
-        raise ValueError("days must be between 1 and 999")
+def _check_history_count(count: int, unit: str) -> None:
+    # Bybit returns at most 1000 candles, and one of them is still forming.
+    if not 1 <= count <= 999:
+        raise ValueError(f"{unit} must be between 1 and 999")
 
 
 def _f(row: dict, key: str) -> float:
@@ -192,26 +201,50 @@ def build_chain(coin: str, source: str, tickers: list[dict], ticks: dict[str, fl
     return Chain(coin=coin, source=source, as_of=now, expiries=expiries)
 
 
-def parse_daily_klines(body: dict) -> list[DailyClose]:
-    """Completed daily candles from a Bybit ``/v5/market/kline`` body, oldest first.
+def _completed_klines(body: dict, interval_ms: int) -> list[tuple[int, float]]:
+    """(start in ms, close) of the completed candles in a Bybit ``/v5/market/kline`` body, oldest first.
 
-    Bybit lists candles newest first, and the newest is the day still in
+    Bybit lists candles newest first, and the newest is the one still in
     progress: its "close" is only the latest price, so it is dropped. A candle
-    counts as completed once its 24 hours have ended by Bybit's own clock.
+    counts as completed once its interval has ended by Bybit's own clock.
     """
     try:
         server_ms = int(body["time"])
         candles = sorted((int(row[0]), float(row[4])) for row in body["result"]["list"])
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise RuntimeError(f"Bybit kline data was not in the expected shape ({exc!r})") from exc
-    closes = []
+    completed = []
     for start_ms, close in candles:
-        if start_ms + _DAY_MS > server_ms:
+        if start_ms + interval_ms > server_ms:
             continue
-        if close <= 0:
+        if not math.isfinite(close) or close <= 0:
             raise RuntimeError(f"Bybit kline close of {close} is not a price")
-        closes.append(DailyClose(from_millis(start_ms).date(), close))
-    return closes
+        completed.append((start_ms, close))
+    return completed
+
+
+def parse_daily_klines(body: dict) -> list[DailyClose]:
+    """Completed daily candles from a Bybit ``/v5/market/kline`` body, oldest first."""
+    return [DailyClose(from_millis(start_ms).date(), close) for start_ms, close in _completed_klines(body, _DAY_MS)]
+
+
+def parse_hourly_klines(body: dict) -> list[HourlyClose]:
+    """Completed hourly candles from a Bybit ``/v5/market/kline`` body, oldest first, every hour present.
+
+    A replay steps from each close to the next as one hour's move, so a hole
+    in the data would quietly turn several hours into one. That is refused
+    rather than stitched over.
+    """
+    candles = _completed_klines(body, _HOUR_MS)
+    for (a, _), (b, _) in zip(candles, candles[1:]):
+        if b - a != _HOUR_MS:
+            when = from_millis(a + _HOUR_MS if b > a else b)
+            what = "missing" if b > a else "listed twice"
+            raise RuntimeError(
+                f"Bybit's hourly prices have the {when:%d %b %H:%M} UTC hour {what}, "
+                "so the past moves cannot be replayed hour by hour."
+            )
+    return [HourlyClose(from_millis(start_ms), close) for start_ms, close in candles]
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +276,9 @@ class BybitSource:
                 body = json.load(resp)
             except ValueError as exc:   # e.g. an HTML error page from a proxy in front of Bybit
                 raise RuntimeError(f"Bybit {path} did not answer with JSON") from exc
+        # valid JSON can still be a list or null, which has no retCode to read
+        if not isinstance(body, dict):
+            raise RuntimeError(f"Bybit {path} did not answer with a JSON object")
         if body.get("retCode") != 0:
             raise BybitError(path, body.get("retCode"), body.get("retMsg"))
         return body
@@ -285,30 +321,49 @@ class BybitSource:
             return build_chain(coin, "live", tickers["result"]["list"], ticks, now)
         return self._cached(f"chain:{coin}", load)
 
+    def _klines(self, coin: str, interval: str, count: int) -> dict:
+        # One extra candle, because the newest one is still forming and is dropped.
+        params = {"category": "linear", "symbol": perpetual_symbol(coin), "interval": interval, "limit": count + 1}
+        try:
+            return self._get("/v5/market/kline", params)
+        except BybitError as exc:
+            if exc.code == BYBIT_PARAMS_ERROR:
+                raise KeyError(f"No USDT perpetual for {coin}") from exc
+            raise
+
     def history(self, coin: str, days: int = 31) -> PriceHistory:
         """The last ``days`` completed daily closes of the coin's USDT perpetual, oldest first.
 
         The default of 31 closes gives a month of 30 daily moves.
         """
-        _check_history_days(days)
-        symbol = perpetual_symbol(coin)
+        _check_history_count(days, "days")
 
         def load():
-            # One extra candle, because the newest one is still forming and is dropped.
-            params = {"category": "linear", "symbol": symbol, "interval": "D", "limit": days + 1}
-            try:
-                body = self._get("/v5/market/kline", params)
-            except BybitError as exc:
-                if exc.code == BYBIT_PARAMS_ERROR:
-                    raise KeyError(f"No USDT perpetual for {coin}") from exc
-                raise
+            body = self._klines(coin, "D", days)
             # Parse first: it turns a malformed body into a Bybit error, not a missing key.
             closes = parse_daily_klines(body)
             return PriceHistory(
-                coin=coin, symbol=symbol, source="live", as_of=from_millis(body["time"]),
+                coin=coin, symbol=perpetual_symbol(coin), source="live", as_of=from_millis(body["time"]),
                 closes=closes[-days:],
             )
         return self._cached(f"history:{coin}:{days}", load, ttl=HISTORY_CACHE_SECONDS)
+
+    def hourly_history(self, coin: str, hours: int) -> PriceHistory:
+        """The last ``hours`` completed hourly closes of the coin's USDT perpetual, oldest first.
+
+        The newest is the hour that ended most recently by Bybit's clock. Fewer
+        come back when the perpetual has not traded that long.
+        """
+        _check_history_count(hours, "hours")
+
+        def load():
+            body = self._klines(coin, "60", hours)
+            closes = parse_hourly_klines(body)
+            return PriceHistory(
+                coin=coin, symbol=perpetual_symbol(coin), source="live", as_of=from_millis(body["time"]),
+                closes=closes[-hours:],
+            )
+        return self._cached(f"hourly:{coin}:{hours}", load, ttl=HISTORY_CACHE_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +403,23 @@ def _demo_expiries(now: datetime) -> list[datetime]:
         last_day = first_next - timedelta(days=1)
         out.add(last_day - timedelta(days=(last_day.weekday() - 4) % 7))
     return sorted(e for e in out if e > now)
+
+
+def _demo_walk(coin: str, count: int, periods_per_year: float, seed: str) -> list[float]:
+    """``count`` synthetic closes of ``coin``, newest first, one period apart.
+
+    Seeded, so every request sees the same path. It is walked backwards from
+    the demo spot so the newest close sits where the chain trades.
+    """
+    if coin not in _DEMO_MARKETS:
+        raise KeyError(f"No demo market for {coin}")
+    spot, atm, _, _ = _DEMO_MARKETS[coin]
+    rng = random.Random(seed)
+    sd = _DEMO_REALIZED_TO_IMPLIED * atm / math.sqrt(periods_per_year)
+    newest_first = [spot]
+    for _ in range(count - 1):
+        newest_first.append(newest_first[-1] * math.exp(-rng.gauss(0.0, sd)))
+    return newest_first
 
 
 class DemoSource:
@@ -399,21 +471,27 @@ class DemoSource:
 
         The default of 31 closes gives a month of 30 daily moves.
         """
-        _check_history_days(days)
-        if coin not in _DEMO_MARKETS:
-            raise KeyError(f"No demo market for {coin}")
-        spot, atm, _, _ = _DEMO_MARKETS[coin]
+        _check_history_count(days, "days")
+        # seeded by coin alone; yesterday's close sits where the chain trades
+        newest_first = _demo_walk(coin, days, DAYS_PER_YEAR, seed=coin)
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        # Seeded by coin alone, so every request sees the same path. It is walked
-        # backwards from the demo spot so yesterday's close sits where the chain trades.
-        rng = random.Random(coin)
-        daily_sd = _DEMO_REALIZED_TO_IMPLIED * atm / math.sqrt(DAYS_PER_YEAR)
-        newest_first = [spot]
-        for _ in range(days - 1):
-            newest_first.append(newest_first[-1] * math.exp(-rng.gauss(0.0, daily_sd)))
         today = now.date()
         closes = [
             DailyClose(today - timedelta(days=age), close)
+            for age, close in enumerate(newest_first, start=1)
+        ]
+        closes.reverse()
+        return PriceHistory(coin=coin, symbol=perpetual_symbol(coin), source="demo", as_of=now, closes=closes)
+
+    def hourly_history(self, coin: str, hours: int) -> PriceHistory:
+        """Synthetic completed hourly closes, oldest first, ending with the hour that has just ended (UTC)."""
+        _check_history_count(hours, "hours")
+        # its own seed, so the hourly moves are not the daily moves at a smaller scale
+        newest_first = _demo_walk(coin, hours, DAYS_PER_YEAR * 24, seed=f"{coin}-hourly")
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        this_hour = now.replace(minute=0, second=0)
+        closes = [
+            HourlyClose(this_hour - timedelta(hours=age), close)
             for age, close in enumerate(newest_first, start=1)
         ]
         closes.reverse()

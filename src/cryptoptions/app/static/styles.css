@@ -260,16 +260,60 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
 .gamma > .sub, .gamma-history .legend, .gamma-history .sub { margin-bottom: 0; }
 .legend-item { display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
 .legend-item .key { margin-right: 0; }
-.k-bigger, .k-smaller { width: 10px; height: 10px; border-top: 0; border-radius: 2px; }
+.k-bigger, .k-smaller, .k-hedged-bar, .k-unhedged-bar { width: 10px; height: 10px; border-top: 0; border-radius: 2px; }
 .k-bigger { background: var(--gain); }
 .k-smaller { background: var(--chart-zero); }
 .k-be { border-color: var(--ink); border-top-style: dashed; }
-.moves g.day:hover rect.hit { fill: var(--rule-soft); }
+.k-hedged-bar { background: var(--accent); }
+.k-unhedged-bar { background: var(--chart-zero); }
+.k-hedged-line { border-color: var(--accent); }
+.k-unhedged-line { border-color: var(--chart-zero); }
+.moves g.day:hover rect.hit, .finals g.bin:hover rect.hit, .replay g.hour:hover rect.hit { fill: var(--rule-soft); }
 .retry {
   margin-left: 0.25rem; border: 1px solid currentColor; background: transparent; color: inherit;
   border-radius: 6px; padding: 0.05rem 0.5rem; cursor: pointer; font-size: 0.85rem;
 }
 .retry:disabled { opacity: 0.6; cursor: default; }
+
+/* hedge simulator, inside the gamma sheet */
+/* one track no wider than the sheet: the long re-hedge options would otherwise widen it on a phone */
+.hedge { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; border-top: 1px solid var(--rule); padding-top: 1rem; min-width: 0; }
+.hedge h3 { font-size: 0.98rem; font-weight: 650; margin: 0; }
+/* the grid gaps space these, as in the rest of the sheet */
+.hedge .sub, .hedge .legend { margin-bottom: 0; }
+.hedge-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
+/* the track can shrink below the select's natural width, so the select fits the field on a phone */
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; margin: 0; padding: 0; border: 0; min-width: 0; max-width: 100%; font-size: 0.82rem; color: var(--muted); }
+.field legend { padding: 0; margin-bottom: 0.25rem; }
+.field input, .field select {
+  font: inherit; font-size: 0.9rem; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--rule); border-radius: 6px; padding: 0.25rem 0.45rem; max-width: 100%;
+}
+.field input[type=number] { width: 5.5rem; text-align: right; }
+.with-hint { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+.with-hint small { font-size: 0.78rem; }
+/* a two-way choice: real radio buttons, drawn as one segmented control */
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.seg label { position: relative; padding: 0.25rem 0.7rem; cursor: pointer; font-size: 0.85rem; color: var(--ink); background: var(--panel); white-space: nowrap; }
+.seg label + label { border-left: 1px solid var(--rule); }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: var(--accent); color: var(--on-accent); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.run {
+  border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent);
+  border-radius: 6px; padding: 0.3rem 0.9rem; cursor: pointer; font-size: 0.9rem; font-weight: 600;
+}
+.run:disabled { opacity: 0.6; cursor: progress; }
+.hedge-out, .hedge-result { display: grid; gap: 0.6rem; min-width: 0; }
+.hedge-result > p { max-width: 72ch; }
+/* kept for comparison, but visibly not the answer to the inputs on screen */
+.hedge-result.dim { opacity: 0.55; }
+.stale-note { color: var(--warn); font-size: 0.875rem; font-weight: 600; }
+/* the hedged worst case: always in view, and louder when it is beyond the premium */
+.worst { padding: 0.6rem 0.8rem; border-radius: 8px; border-left: 3px solid var(--muted); background: var(--strike-bg); }
+.worst.over { border-left-color: var(--loss); background: var(--loss-soft); }
+.worst b { font-weight: 650; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .foot { color: var(--muted); font-size: 0.8rem; }
 

@@ -12,13 +12,15 @@ def fake_bybit():
 
     ``state["body"]`` is a dict sent as JSON, or bytes sent as they are; ``state["status"]``
     is the HTTP status. Like Bybit, a JSON list of rows is cut to the request's ``limit``.
+    ``state["routes"]`` maps a URL path to its own body, for tests that need several
+    endpoints to answer differently; any other path gets ``state["body"]``.
     """
-    state = {"body": None, "status": 200, "requests": []}
+    state = {"body": None, "status": 200, "requests": [], "routes": {}}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state["requests"].append(self.path)
-            body = state["body"]
+            body = state["routes"].get(urlsplit(self.path).path, state["body"])
             if isinstance(body, bytes):
                 payload, kind = body, "text/html"
             else:

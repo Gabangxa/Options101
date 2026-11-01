@@ -1,6 +1,6 @@
 # Options101
 
-A personal options desk for buying crypto options on Bybit: an option chain with live prices, a position builder, and a what-if tool that shows how price, time and volatility change the result. Positions are long premium only (single calls and puts, straddles, strangles and debit spreads), so the most you can lose is always the premium you paid.
+A personal options desk for buying crypto options on Bybit: an option chain with live prices, a position builder, and a what-if tool that shows how price, time and volatility change the result. Positions are long premium only (single calls and puts, straddles, strangles and debit spreads), so the most a position itself can lose is the premium you paid plus Bybit's fees. (Hedging it with the perpetual future, which the optional hedge simulator explores, can lose more.)
 
 ## Launch the app
 
@@ -36,10 +36,15 @@ Prices refresh every 15 seconds. By default, buys are priced at the ask and sell
 
 ### Gamma trading (optional)
 
-This is off by default, and you can ignore it completely: buying an option works the same with it on or off. Turning it on changes nothing about your position. It adds two readings, places no orders and adds no hedge legs.
+This is off by default, and you can ignore it completely: buying an option works the same with it on or off. Turning it on changes nothing about your position. It adds two readings and a hedge simulator, places no orders and adds no hedge legs.
 
 - **Break-even daily move.** If you hedged away the direction each day, a bought option would make money from the size of daily price moves and lose a little to time decay every day. This is the daily move at which the two balance, before trading fees and funding on the perpetual. For a single option it is the implied volatility written as a daily move, about 2.5% a day at 48% volatility. It does not apply when the position gains little or nothing from bigger moves, for example a debit spread with the price near or above the strike you sold.
 - **Realized against implied.** The coin's last 30 daily moves on its USDT perpetual, drawn against the break-even line, with the volatility the price actually showed over 7 and 30 days next to the implied volatility your break-even stands for. Past moves are not a forecast.
+- **Hedge simulator.** What delta-hedging the position with the coin's USDT perpetual could return after trading fees and funding, against just holding it. Choose how many days to hold (up to 30, and never past expiry) and when to re-hedge (every 1, 4 or 8 hours, once a day, or when delta drifts past ±0.05, ±0.10 or ±0.20 per bought option), then press **Run simulation**: nothing is calculated until you do. The prices come from one of two places:
+  - **Simulated**: a few hundred made-up hourly price paths (fewer for positions of more than two options, so a run stays quick) at a volatility you choose, shown as how the final results spread out, hedged and not hedged. The volatility starts at the coin's realized volatility over the last 30 days when there is enough history, and otherwise at the volatility your break-even stands for. Simulated paths have no sudden price jumps.
+  - **Replay recent days**: the coin's actual hourly moves over the last few days, applied to today's price and shown hour by hour.
+
+  It charges a fee on every hedge trade (0.055%, Bybit's standard taker fee) and funding every 8 hours (0.01%), and you can change both. It leaves out the basis between the perpetual and the option's forward, the bid-ask spread when the option is closed, and Bybit's fees on the options themselves, and it keeps implied volatility at today's level. Once you hedge, you can lose more than the premium: fees, funding and price moves between re-hedges are losses of their own, so the simulator always shows the hedged worst case. Neither mode is a forecast.
 
 ### Fees
 
@@ -48,7 +53,7 @@ Bybit's option fees are included by default, using the method on Bybit's [fee he
 - Trading fee, when you open and when you close early: the smaller of (fee rate x index price) and (7% x option price), per contract. The default rate is 0.03%, the regular rate for orders that fill immediately; set 0.02% if you use limit orders that wait on the book, or your own VIP rate.
 - Settlement fee, only on options that expire in the money: the smaller of (0.015% for BTC and ETH, 0.02% for other coins, x index price) and (12.5% x the option's value at expiry). Daily options have none; the app treats any expiry that is not on a Friday as a daily.
 
-Every result (what you pay, the most you can lose and gain, break-evens, charts, the heatmap and the what-if sentence) is after fees. Untick "Include Bybit fees" to see results without them. The index price is approximated by the forward for that expiry.
+Every result (what you pay, the most you can lose and gain, break-evens, charts, the heatmap and the what-if sentence) is after fees. Untick "Include Bybit fees" to see results without them. The index price is approximated by the forward for that expiry. The hedge simulator is the exception: it charges its own fees on the perpetual trades and leaves the option fees out, as described above.
 
 ## What is in the package
 
@@ -57,8 +62,9 @@ Every result (what you pay, the most you can lose and gain, break-evens, charts,
 | `cryptoptions.black76` | Black-76 price on the forward, Greeks, implied vol solver |
 | `cryptoptions.symbols` | Parses Bybit option symbols, time to the 08:00 UTC expiry |
 | `cryptoptions.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
-| `cryptoptions.market` | Live chains and daily closes from Bybit's public API (no key needed), and demo data |
+| `cryptoptions.market` | Live chains and daily and hourly closes from Bybit's public API (no key needed), and demo data |
 | `cryptoptions.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
+| `cryptoptions.hedging` | Optional hedge simulator: delta-hedging a position with the perpetual along simulated or past hourly paths, after fees and funding |
 | `cryptoptions.app` | FastAPI server and web page |
 | `cryptoptions.validation` and `scripts/validate_bybit.py` | Checks the core's prices and Greeks against Bybit's marks |
 
@@ -84,6 +90,5 @@ pytest
 - The dynamic premium cap from the project brief
 - A spot-to-volatility link: the volatility lever moves only when you move it
 - Saved and compared scenarios
-- A hedge simulator for gamma trading: the optional overlay shows the break-even move and past moves, but does not simulate delta hedging
 
 This is a learning and analysis tool, not trading advice. Check every number against Bybit before you trade.

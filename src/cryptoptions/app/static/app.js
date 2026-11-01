@@ -13,6 +13,8 @@ const state = {
   scrolledFor: null,
   gammaOn: safeGet("gamma") === "on",  // optional overlay; off unless the user turned it on
   history: {},           // per coin: {data, error, fetchedAt} from /api/history
+  // the last hedge simulation, and the request it answered (JSON), so a result is never shown as current for other inputs
+  hedge: { result: null, key: null, error: null, running: false },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -28,15 +30,23 @@ function decimalsFor(ref) {
   if (a >= 1) return 3;
   return 4;
 }
+// one formatter per number of decimals: toLocaleString builds a new one on every call, and a chart's
+// tooltips can call this thousands of times per render (a 30-day replay: about 80 ms that way)
+const NUMBER_FORMATS = new Map();
 function num(n, d = 0) {
-  return Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  if (!NUMBER_FORMATS.has(d)) {
+    NUMBER_FORMATS.set(d, new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  }
+  return NUMBER_FORMATS.get(d).format(Number(n));
 }
 function price(n, ref) {
   return num(n, decimalsFor(ref ?? n));
 }
+function moneyDecimals(ref) {
+  return Math.max(decimalsFor(ref), Math.abs(ref) < 50 ? 2 : 0);
+}
 function money(n, ref, signed = false) {
-  const d = Math.max(decimalsFor(ref ?? n), Math.abs(ref ?? n) < 50 ? 2 : 0);
-  const text = num(Math.abs(n), d);
+  const text = num(Math.abs(n), moneyDecimals(ref ?? n));
   if (!signed) return (n < 0 ? "-" : "") + text;
   return (n > 0 ? "+" : n < 0 ? "-" : "") + text;
 }
@@ -123,6 +133,7 @@ function selectCoin(coin) {
   state.legExpiry = null;
   state.expiry = null;
   state.analysis = null;
+  forgetHedgeRun();
   safeSet("coin", coin);
   for (const b of $("coins").children) b.setAttribute("aria-pressed", String(b.dataset.coin === coin));
   resetLevers();
@@ -492,11 +503,14 @@ function renderReadout(a) {
 
 /* ---------- charts ---------- */
 
-function niceTicks(lo, hi, count = 5) {
-  const span = hi - lo || 1;
-  const raw = span / count;
+function niceStep(span, count) {
+  const raw = (span || 1) / count;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  return [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+}
+
+function niceTicks(lo, hi, count = 5) {
+  const step = niceStep(hi - lo, count);
   const out = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Number(v.toPrecision(12)));
   return out;
@@ -667,6 +681,7 @@ function renderGamma() {
     $("gamma-readout").replaceChildren(`Gamma trading could not be shown: ${e.message}`);
     $("gamma-history").replaceChildren();
   }
+  renderHedge();
 }
 
 function drawGamma() {
@@ -810,6 +825,401 @@ function movesChart(days, be) {
   return root;
 }
 
+/* ---------- hedge simulator (optional, inside gamma trading) ---------- */
+
+// It asks the server only when the user presses Run: a run is up to a couple of seconds of work,
+// and each result belongs to the inputs it was run with. Like the readings above it starts from
+// today's price, so the what-if levers do not change it.
+const HEDGE_MAX_DAYS = 30;      // the server's limit: each day is 24 more hourly steps on every path
+const HEDGE_DEFAULT_DAYS = 7;
+let hedgeSeq = 0;
+// Until the user edits them, the days and the volatility follow the position and the coin's recent prices.
+let hedgeTouched = { days: false, vol: false };
+
+function forgetHedgeRun() {
+  // a new coin starts from its own defaults, and an answer still on its way, or on screen, is for the old coin
+  hedgeSeq++;
+  state.hedge = { result: null, key: null, error: null, running: false };
+  $("hedge-status").textContent = "";
+  hedgeTouched = { days: false, vol: false };
+}
+
+function hedgeMaxDays(a) {
+  // whole days, counted as the server counts them, so the horizon never runs past expiry
+  return Math.min(HEDGE_MAX_DAYS, Math.floor(a.days_to_expiry));
+}
+
+function hedgeMode() {
+  return document.querySelector('input[name="hedge-mode"]:checked').value;
+}
+
+function hedgeNumber(id) {
+  // an empty or unreadable box is not zero
+  const text = $(id).value.trim();
+  return text === "" ? NaN : Number(text);
+}
+
+function hedgeRequest() {
+  const [rule, setting] = $("hedge-rule").value.split(":");
+  const mode = hedgeMode();
+  return {
+    coin: state.coin, legs: state.legs, price_at: state.priceAt, mode,
+    days: hedgeNumber("hedge-days"), rule,
+    every_hours: rule === "time" ? Number(setting) : 24,
+    band: rule === "band" ? Number(setting) : 0.1,
+    // a percentage on the page, a decimal for the server; a replay moves at the past's own volatility
+    vol: mode === "simulated" ? hedgeNumber("hedge-vol") / 100 : null,
+    fee_pct: hedgeNumber("hedge-fee"),
+    funding_pct: hedgeNumber("hedge-funding"),
+  };
+}
+
+function hedgeProblem(body, maxDays) {
+  // checked here so the message is in plain words rather than the server's validation text
+  if (!Number.isInteger(body.days) || body.days < 1 || body.days > maxDays) {
+    return maxDays === 1 ? "This position can be held for 1 day only: it expires in under 2 days."
+      : `Hold for a whole number of days, from 1 to ${maxDays}.`;
+  }
+  if (body.mode === "simulated" && !(body.vol >= 0.05 && body.vol <= 3)) return "Choose a volatility from 5% to 300%.";
+  if (!(body.fee_pct >= 0 && body.fee_pct <= 1)) return "The fee per trade can be from 0% to 1%.";
+  if (!(body.funding_pct >= -1 && body.funding_pct <= 1)) return "Funding every 8 hours can be from -1% to 1%.";
+  return null;
+}
+
+async function runHedge() {
+  const a = state.analysis;
+  if (!a || state.hedge.running) return;
+  const body = hedgeRequest();
+  const problem = hedgeProblem(body, hedgeMaxDays(a));
+  if (problem) {
+    state.hedge.error = { message: problem, retry: false };
+    renderHedge();
+    return;
+  }
+  // Run settles the inputs: the defaults stop following the market, so a result cannot go out of date by itself
+  hedgeTouched.days = true;
+  if (body.mode === "simulated") hedgeTouched.vol = true;
+  // the legs are edited in place, so the request is written down before waiting for the answer
+  const key = JSON.stringify(body);
+  const seq = ++hedgeSeq;
+  state.hedge.running = true;
+  state.hedge.error = null;
+  $("hedge-status").textContent = "Running the simulation…";
+  renderHedge();
+  try {
+    const result = await api("/api/hedge-sim", body);
+    if (seq !== hedgeSeq) return;
+    state.hedge = { result, key, error: null, running: false };
+    $("hedge-status").textContent = "Simulation finished.";
+  } catch (e) {
+    if (seq !== hedgeSeq) return;
+    // the page is served fresh from disk, so it can be newer than a server started earlier
+    const old = e.message === "Not Found";
+    const message = old ? "Restart Options101 to use the simulator: the server running now is older than this page." : e.message;
+    state.hedge.running = false;
+    state.hedge.error = { message, retry: !old };
+    $("hedge-status").textContent = `The simulation did not run: ${message}`;
+  }
+  renderHedge();
+}
+
+function renderHedge() {
+  // a fault in the simulator stays in its own block: the readings above and the position keep working
+  try {
+    drawHedge();
+  } catch (e) {
+    console.error(e);
+    $("hedge-out").replaceChildren(el("p", { class: "error" }, `The hedge simulator could not be shown: ${e.message}`));
+  }
+}
+
+function drawHedge() {
+  const box = $("hedge-sim");
+  const a = state.analysis;
+  const g = a?.gamma_trading;
+  // not long gamma: the "does not apply" reading above already says why, so the block stays out of the way
+  box.hidden = !(state.gammaOn && g?.long_gamma);
+  if (box.hidden) return;
+  const maxDays = hedgeMaxDays(a);
+  const enough = maxDays >= 1;
+  for (const id of ["hedge-form", "hedge-assume", "hedge-out"]) $(id).hidden = !enough;
+  $("hedge-note").hidden = enough;
+  if (!enough) return;
+  syncHedgeControls(a, g, maxDays);
+  const run = $("hedge-run");
+  run.disabled = state.hedge.running;
+  run.textContent = state.hedge.running ? "Running…" : "Run simulation";
+  $("hedge-out").replaceChildren(...hedgeView());
+}
+
+function syncHedgeControls(a, g, maxDays) {
+  const days = $("hedge-days");
+  // a new position, or a day passing, can bring the limit below a value the user settled on
+  const limitMoved = Number(days.max) !== maxDays;
+  days.max = String(maxDays);
+  if (!hedgeTouched.days) days.value = String(Math.min(HEDGE_DEFAULT_DAYS, maxDays));
+  else if (limitMoved && hedgeNumber("hedge-days") > maxDays) days.value = String(maxDays);
+  // the default is how far the coin has actually been moving, else the volatility the break-even stands for
+  const beVol = g.breakeven_move_pct ? g.breakeven_move_pct / 100 * Math.sqrt(365) : null;
+  const realized = state.history[state.coin]?.data?.realized_vol_30d ?? null;
+  if (!hedgeTouched.vol) {
+    const vol = realized ?? beVol ?? a.reference_iv;
+    $("hedge-vol").value = String(Math.min(300, Math.max(5, Math.round(100 * vol))));
+  }
+  const share = (v) => pct(100 * v, 1, false);
+  $("hedge-vol-hint").textContent = beVol != null && realized != null ? `Break-even ${share(beVol)}, last 30 days ${share(realized)}`
+    : beVol != null ? `Break-even ${share(beVol)}`
+      : realized != null ? `Last 30 days ${share(realized)}` : `Implied today ${share(a.reference_iv)}`;
+  $("hedge-vol-field").hidden = hedgeMode() !== "simulated";
+}
+
+function hedgeView() {
+  const h = state.hedge;
+  const out = [];
+  if (h.error) {
+    out.push(el("p", { class: "error" },
+      h.error.retry ? `The simulation did not run: ${h.error.message} ` : h.error.message,
+      h.error.retry ? el("button", { type: "button", class: "retry", onclick: () => runHedge() }, "Try again") : null));
+  }
+  const r = h.result;
+  if (!r) return out;
+  // the result stays for comparison, but never passes for the answer to inputs it was not run with
+  const stale = h.key !== JSON.stringify(hedgeRequest());
+  if (stale) out.push(el("p", { class: "stale-note" }, "Settings or position changed since this run. Run again to update."));
+  out.push(el("div", { class: `hedge-result${stale || h.running ? " dim" : ""}` },
+    ...(r.mode === "replay" ? replayView(r) : simulatedView(r))));
+  return out;
+}
+
+function hedgeRuleText(r) {
+  if (r.rule === "band") return `whenever delta drifts past ±${r.band.toFixed(2)} per bought option`;
+  return { 1: "every hour", 4: "every 4 hours", 8: "every 8 hours", 24: "once a day" }[r.every_hours];
+}
+
+function volText(v) {
+  return `${Number((100 * v).toFixed(1))}%`;
+}
+
+function premiumExceeded(r) {
+  return `That is more than the ${money(r.premium, r.forward)} USDT premium you paid: `
+    + "once you hedge, fees, funding and moves between re-hedges can cost more than the premium.";
+}
+
+function hedgeCosts(r, averaged) {
+  const c = r.costs, ref = r.forward;
+  // a cheap option's hedge can cost less than the smallest amount shown at its forward's precision
+  const smallest = 10 ** -moneyDecimals(ref);
+  const amount = (v) => v > 0 && v < smallest / 2 ? `under ${money(smallest, ref)}` : money(v, ref);
+  // positive funding was paid; a short hedge is paid when the rate is positive
+  const funding = c.funding === 0 ? "no funding"
+    : `funding ${amount(Math.abs(c.funding))} USDT (${c.funding > 0 ? "paid" : "received"})`;
+  const trades = averaged ? `about ${Math.round(c.trades)}` : String(c.trades);
+  return el("p", {}, `Fees ${averaged ? "averaged" : "came to"} ${amount(c.fees)} USDT and ${funding}, over ${trades} hedge trades.`);
+}
+
+function hedgeLegend(r, kind) {
+  const key = (cls, text) => el("span", { class: "legend-item" }, el("span", { class: `key ${cls}` }), text);
+  return el("p", { class: "legend" },
+    key(`k-hedged-${kind}`, "Hedged"), key(`k-unhedged-${kind}`, "Not hedged"),
+    key("k-be", `Premium paid, ${money(-r.premium, r.forward, true)}`));
+}
+
+function hedgeAssumptions(r) {
+  const prices = r.mode === "simulated"
+    ? `prices follow a random walk at ${volText(r.vol)} volatility, with no jumps`
+    : `prices repeat the ${r.coin}USDT perpetual's hourly closes, as percentage moves from today's price`;
+  return el("p", { class: "sub" },
+    `Assumes ${prices}; implied volatility stays at today's level; the perpetual moves with the option's forward price (no basis); `,
+    `each hedge trade pays a ${r.fee_pct}% fee and funding of ${r.funding_pct}% changes hands every 8 hours, as entered`,
+    r.mode === "replay" ? " (not the rates actually paid at the time)" : "",
+    "; and the option is closed at its model value, without the bid-ask spread. Bybit's fees on buying and closing the options themselves are not included. ",
+    r.mode === "simulated" ? "Made-up paths, not a forecast." : "Past moves, not a forecast.",
+    r.source === "demo" ? " Demo data: made-up prices, not real history." : "");
+}
+
+function simulatedView(r) {
+  const ref = r.forward;
+  const m = (v) => money(v, ref, true);
+  const share = (p) => pct(100 * p, 0, false);
+  const hd = r.hedged, un = r.unhedged;
+  const bins = finalsBins(r);
+  return [
+    el("p", { class: "sub" }, `${dayLabel(r.days)} from today's price, re-hedging ${hedgeRuleText(r)}, on ${r.paths} simulated paths at ${volText(r.vol)} volatility:`),
+    el("p", { class: "readout" },
+      `Hedged, the middle of ${r.paths} paths ends at `, el("b", {}, `${m(hd.median)} USDT`),
+      `; 9 in 10 end between ${m(hd.p5)} and ${m(hd.p95)}. `,
+      `Not hedged: middle ${m(un.median)}, 9 in 10 between ${m(un.p5)} and ${m(un.p95)}. `,
+      `Hedged, ${share(hd.prob_profit)} of paths made money; not hedged, ${share(un.prob_profit)}.`),
+    el("p", { class: `worst${r.worst_exceeds_premium ? " over" : ""}` },
+      "Worst path, hedged: ", el("b", { class: hd.worst < 0 ? "neg" : "pos" }, `${m(hd.worst)} USDT`), ". ",
+      r.worst_exceeds_premium ? premiumExceeded(r)
+        : "No path here lost more than the premium, but that is not a limit: once you hedge, fees, funding and moves between re-hedges "
+          + `can cost more than the ${money(r.premium, ref)} USDT premium you paid, and real prices can jump further than these paths.`),
+    hedgeCosts(r, true),
+    hedgeLegend(r, "bar"),
+    el("div", {
+      class: "chart finals", role: "img",
+      "aria-label": `Final profit or loss of ${r.paths} simulated paths: hedged, the middle is ${m(hd.median)} USDT; not hedged, ${m(un.median)} USDT`,
+    }, finalsChart(r, bins)),
+    el("p", { class: "sub" }, "Each pair of bars is the share of paths that ended in that range of profit or loss.",
+      bins.above ? ` Not hedged, ${bins.above} paths ended above ${m(bins.end)} USDT, the best at ${m(un.best)}: the right-most bar counts them too.` : ""),
+    hedgeAssumptions(r),
+  ];
+}
+
+function replayView(r) {
+  const ref = r.forward;
+  const m = (v) => money(v, ref, true);
+  return [
+    el("p", { class: "sub" }, `${dayLabel(r.days)}, re-hedging ${hedgeRuleText(r)}:`),
+    el("p", { class: "readout" },
+      `Replaying ${r.coin}'s hourly moves from ${utcHourLabel(r.window.start)} to ${utcHourLabel(r.window.end)} (UTC), applied to today's price: hedged `,
+      el("b", {}, `${m(r.hedged)} USDT`), ", not hedged ", el("b", {}, `${m(r.unhedged)} USDT`), "."),
+    el("p", { class: `worst${r.worst_exceeds_premium ? " over" : ""}` },
+      ...(r.worst_exceeds_premium
+        ? ["Hedged, this replay ends at ", el("b", { class: "neg" }, `${m(r.hedged)} USDT`), `. ${premiumExceeded(r)}`]
+        : ["This is one past path, not a limit: once you hedge, fees, funding and moves between re-hedges "
+          + `can cost more than the ${money(r.premium, ref)} USDT premium you paid.`])),
+    hedgeCosts(r, false),
+    hedgeLegend(r, "line"),
+    el("div", {
+      class: "chart replay", role: "img",
+      "aria-label": `Profit or loss hour by hour through the replay: hedged it ends at ${m(r.hedged)} USDT, not hedged at ${m(r.unhedged)} USDT`,
+    }, replayChart(r)),
+    el("p", { class: "sub" }, "Profit or loss at each hour, with the option valued at its model price and the hedge's gains, fees and funding so far."),
+    hedgeAssumptions(r),
+  ];
+}
+
+// Replay hours are UTC, like the daily history. One formatter, reused: a 30-day replay labels 721
+// hours on every render, and toLocaleString builds a new formatter each call (about 200 ms in all).
+const UTC_HOUR = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC",
+});
+function utcHourLabel(when) {
+  return UTC_HOUR.format(new Date(when));
+}
+
+// Shared bins for both series. The premium paid is always a bin edge, so a path that lost exactly
+// the premium is drawn inside its line and one that lost more, beyond it. Zero is an edge too,
+// with a whole number of bins between the two lines, unless the premium is under half a bin of
+// the usual width. A bought option's best paths can end many times the premium up; above the top
+// 5% of unhedged paths they are counted in the last bin, so the hedged spread is not squeezed into a sliver.
+function finalsBins(r) {
+  const { hedged, unhedged } = r.finals;
+  const lo = Math.min(...hedged, ...unhedged, -r.premium);
+  const top = Math.max(r.hedged.best, r.unhedged.p95, 0);
+  const usual = (top - lo) / 24;
+  const step = r.premium >= usual / 2 ? r.premium / Math.round(r.premium / usual) : niceStep(top - lo, 24);
+  // counted from the premium line, so rounding never puts a path on the wrong side of it
+  const below = Math.ceil((-r.premium - lo) / step);
+  const start = -r.premium - below * step;
+  const n = Math.max(1, Math.ceil((top - start) / step));
+  const end = start + n * step;
+  const count = (vals) => {
+    const out = new Array(n).fill(0);
+    for (const v of vals) out[Math.min(Math.max(below + Math.floor((v + r.premium) / step), 0), n - 1)] += 1;
+    return out;
+  };
+  return { start, step, n, end, hedged: count(hedged), unhedged: count(unhedged), above: unhedged.filter((v) => v > end).length };
+}
+
+function finalsChart(r, b) {
+  // the right margin leaves room for the last tick's label, which sits on the last bin's edge
+  const W = 760, H = 250, m = { l: 52, r: 30, t: 26, b: 40 };
+  const ref = r.forward;
+  const hs = b.hedged.map((k) => 100 * k / r.paths), us = b.unhedged.map((k) => 100 * k / r.paths);
+  const hi = Math.max(...hs, ...us, 1) * 1.12;
+  const base = H - m.b, span = W - m.l - m.r;
+  const x = (v) => m.l + (v - b.start) / (b.end - b.start) * span;
+  const y = (v) => m.t + (hi - v) / hi * (base - m.t);
+  const slot = span / b.n;
+  // two bars to a bin, with 2px of surface between them
+  const bw = Math.min((slot * 0.8 - 2) / 2, 12);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}` });
+
+  for (const t of niceTicks(0, hi, 4)) {
+    root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t === 0 ? C("chart-zero") : C("chart-grid") }));
+    const lab = svg("text", { x: m.l - 8, y: y(t) + 4, "text-anchor": "end" }); lab.textContent = `${t}%`; root.append(lab);
+  }
+  // hedged wears the accent; holding alone is the recessive grey the quiet daily moves use
+  const hedged = C("accent"), alone = C("chart-zero");
+  for (let i = 0; i < b.n; i++) {
+    const x0 = m.l + i * slot, mid = x0 + slot / 2;
+    const from = b.start + i * b.step;
+    const range = i === b.n - 1 && b.above ? `${money(from, ref, true)} USDT or more` : `${money(from, ref, true)} to ${money(from + b.step, ref, true)} USDT`;
+    const bin = svg("g", { class: "bin" });
+    const tip = svg("title");
+    tip.textContent = `${range}: hedged ${b.hedged[i]} of ${r.paths} paths, not hedged ${b.unhedged[i]}`;
+    // the whole column answers the pointer, not just the painted bars
+    bin.append(tip, svg("rect", { class: "hit", x: x0, y: m.t, width: slot, height: base - m.t, fill: "transparent" }));
+    if (us[i] > 0) bin.append(svg("path", { d: barPath(mid - 1 - bw, y(us[i]), bw, base), fill: alone }));
+    if (hs[i] > 0) bin.append(svg("path", { d: barPath(mid + 1, y(hs[i]), bw, base), fill: hedged }));
+    root.append(bin);
+  }
+
+  root.append(svg("line", { x1: x(0), x2: x(0), y1: m.t, y2: base, stroke: C("chart-zero"), "pointer-events": "none" }));
+  const px = x(-r.premium);
+  root.append(svg("line", { x1: px, x2: px, y1: m.t - 4, y2: base, stroke: C("ink"), "stroke-width": 1.5, "stroke-dasharray": "5 4", "pointer-events": "none" }));
+  // the label reads away from the middle, so it never runs off the chart
+  const right = px > m.l + span / 2;
+  const pl = svg("text", { x: px + (right ? -5 : 5), y: m.t - 10, "text-anchor": right ? "end" : "start" }); pl.textContent = "premium paid"; root.append(pl);
+
+  for (const t of niceTicks(b.start, b.end, 6)) {
+    const lab = svg("text", { x: x(t), y: base + 18, "text-anchor": "middle" }); lab.textContent = money(t, ref, true); root.append(lab);
+  }
+  const xl = svg("text", { x: m.l + span / 2, y: H - 4, "text-anchor": "middle" }); xl.textContent = `Profit or loss after ${dayLabel(r.days)} (USDT)`; root.append(xl);
+  return root;
+}
+
+function replayChart(r) {
+  const W = 760, H = 250, m = { l: 70, r: 92, t: 14, b: 40 };
+  const ref = r.forward;
+  const p = r.path;
+  const hours = p.hours.length - 1;
+  let lo = Math.min(...p.hedged, ...p.unhedged, -r.premium, 0), hi = Math.max(...p.hedged, ...p.unhedged, 0);
+  const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+  const base = H - m.b, span = W - m.l - m.r;
+  const x = (k) => m.l + k / hours * span;
+  const y = (v) => m.t + (hi - v) / (hi - lo) * (base - m.t);
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}` });
+
+  for (const t of niceTicks(lo, hi, 5)) {
+    root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t === 0 ? C("chart-zero") : C("chart-grid") }));
+    const lab = svg("text", { x: m.l - 8, y: y(t) + 4, "text-anchor": "end" }); lab.textContent = money(t, ref, true); root.append(lab);
+  }
+  // the steps are hours; the axis counts whole days
+  for (const d of niceTicks(0, r.days, Math.min(r.days, 6)).filter(Number.isInteger)) {
+    const lab = svg("text", { x: x(24 * d), y: base + 18, "text-anchor": "middle" }); lab.textContent = String(d); root.append(lab);
+  }
+  const xl = svg("text", { x: m.l + span / 2, y: H - 4, "text-anchor": "middle" }); xl.textContent = "Days into the replay"; root.append(xl);
+
+  // one column per hour answers the pointer, so the reader aims at a time rather than at a line
+  const start = new Date(r.window.start).getTime();
+  const slot = span / hours;
+  for (const k of p.hours) {
+    const hour = svg("g", { class: "hour" });
+    const tip = svg("title");
+    tip.textContent = `${utcHourLabel(start + k * 3600000)} UTC: hedged ${money(p.hedged[k], ref, true)}, `
+      + `not hedged ${money(p.unhedged[k], ref, true)} USDT, at a replayed ${price(p.price[k], ref)}`;
+    hour.append(tip, svg("rect", { class: "hit", x: x(k) - slot / 2, y: m.t, width: slot, height: base - m.t, fill: "transparent" }));
+    root.append(hour);
+  }
+
+  root.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(-r.premium), y2: y(-r.premium), stroke: C("ink"), "stroke-width": 1.5, "stroke-dasharray": "5 4", "pointer-events": "none" }));
+  const pl = svg("text", { x: W - m.r + 10, y: y(-r.premium) + 4 }); pl.textContent = "premium paid"; root.append(pl);
+
+  const series = [[p.unhedged, C("chart-zero")], [p.hedged, C("accent")]];
+  for (const [vals, color] of series) {
+    const d = vals.map((v, k) => `${k ? "L" : "M"}${x(k).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    root.append(svg("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", "pointer-events": "none" }));
+  }
+  for (const [vals, color] of series) {
+    root.append(svg("circle", { cx: x(hours), cy: y(vals[hours]), r: 4, fill: color, stroke: C("dot-ring"), "stroke-width": 2, "pointer-events": "none" }));
+  }
+  return root;
+}
+
 /* ---------- wiring ---------- */
 
 for (const id of ["move", "days", "iv"]) {
@@ -837,6 +1247,15 @@ $("gamma-toggle").addEventListener("click", () => {
   state.gammaOn = !state.gammaOn;
   safeSet("gamma", state.gammaOn ? "on" : "off");
   renderGamma();
+});
+$("hedge-form").addEventListener("submit", (ev) => { ev.preventDefault(); runHedge(); });
+// every control can make a result out of date, so each change re-renders the block
+$("hedge-form").addEventListener("input", (ev) => {
+  if (ev.target.id === "hedge-days") hedgeTouched.days = true;
+  if (ev.target.id === "hedge-vol") hedgeTouched.vol = true;
+  // a message about a value the user is now changing no longer applies
+  if (state.hedge.error && !state.hedge.error.retry) state.hedge.error = null;
+  renderHedge();
 });
 
 /* light and dark mode */
