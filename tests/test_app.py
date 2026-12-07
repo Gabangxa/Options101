@@ -534,3 +534,41 @@ def test_a_quote_without_an_implied_volatility_cannot_be_valued(live_client, pat
     r = live.post(path, json=hedge_request(fake_call(100_000)))
     assert r.status_code == 409
     assert "no implied volatility" in r.json()["detail"]
+
+
+# ---- trade finder ------------------------------------------------------------------
+
+def test_find_trades_for_a_view_and_load_the_best_one():
+    exp, _ = pick()
+    r = client.post("/api/find-trades", json={
+        "coin": "BTC", "expiry": exp.code, "low": exp.forward * 1.05, "high": exp.forward * 1.15})
+    assert r.status_code == 200
+    found = r.json()
+    assert found["expiry_code"] == exp.code and found["source"] == "demo" and found["fees_included"]
+    assert 0 < found["market_chance_in_range"] < 1
+    lo, hi = found["market_range"]
+    assert lo < found["forward"] < hi
+    best = found["ideas"][0]
+    assert best["kind"] in ("call", "call_spread") and best["expected_pnl"] > 0
+    # the builder takes the idea as it is, and agrees on what it costs and can lose
+    a = client.post("/api/analyze", json={"coin": "BTC", "legs": best["legs"]}).json()
+    assert a["net_premium"] == pytest.approx(best["net_premium"], rel=1e-3)
+    assert a["max_loss"] == pytest.approx(best["max_loss"], rel=1e-3)
+    assert a["prob_profit_at_expiry"] == pytest.approx(best["chance_market"], abs=1e-3)
+
+
+def test_find_trades_rejects_an_upside_down_range():
+    exp, _ = pick()
+    r = client.post("/api/find-trades", json={"coin": "BTC", "expiry": exp.code, "low": 120_000, "high": 100_000})
+    assert r.status_code == 422 and "low end" in r.json()["detail"]
+
+
+def test_find_trades_for_an_expiry_that_is_gone():
+    r = client.post("/api/find-trades", json={"coin": "BTC", "expiry": "1JAN20", "low": 1, "high": 2})
+    assert r.status_code == 404 and "Pick another date" in r.json()["detail"]
+
+
+def test_find_trades_needs_positive_prices():
+    exp, _ = pick()
+    r = client.post("/api/find-trades", json={"coin": "BTC", "expiry": exp.code, "low": 0, "high": 2})
+    assert r.status_code == 422

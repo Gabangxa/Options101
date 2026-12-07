@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..account import AccountError, DemoAccount, HeldOption, KeyInfo
 from ..black76 import greeks
+from ..finder import View, find_trades
 from ..gamma import breakeven_move, daily_moves_pct, gross_gamma, realized_vol, rms_move_pct
 from ..hedging import (
     FUNDING_PCT,
@@ -61,6 +62,16 @@ class AnalyzeIn(BaseModel):
     entry_fees: float | None = Field(None, ge=0, le=1e9)   # what was paid to open a position already held
     # how each leg's IV responds when the what-if price moves; see cryptoptions.smile
     vol_rule: VolRule = VolRule.SKEW
+
+
+class FindIn(BaseModel):
+    coin: str
+    expiry: str = Field(min_length=1, max_length=16)    # expiry code, such as 27DEC26
+    low: float = Field(gt=0, le=1e12)                   # your range for the price at expiry
+    high: float = Field(gt=0, le=1e12)
+    price_at: str = Field("market", pattern="^(market|mark)$")
+    include_fees: bool = True
+    fee_rate_pct: float = Field(0.03, ge=0, le=1)
 
 
 class HedgeSimIn(BaseModel):
@@ -413,6 +424,24 @@ def create_app(
                 "unpriced": sum(not leg["priced"] for legs in groups.values() for leg in legs),
             },
         }
+
+    @app.post("/api/find-trades")
+    def find(body: FindIn):
+        # Read-only: it ranks trades for a view and places nothing.
+        if body.low > body.high:
+            raise HTTPException(422, "The low end of your range is above the high end.")
+        chain = load_chain(body.coin)
+        fee_rate = body.fee_rate_pct / 100 if body.include_fees else None
+        try:
+            found = find_trades(chain, body.expiry, View(body.low, body.high), body.price_at, fee_rate)
+        except KeyError as exc:
+            raise HTTPException(
+                404, f"No {chain.coin} options expire on {body.expiry} any more. Pick another date.",
+            ) from exc
+        out = asdict(found)
+        out.update({"source": chain.source, "as_of": chain.as_of.isoformat(),
+                    "price_at": body.price_at, "fees_included": fee_rate is not None})
+        return out
 
     @app.post("/api/hedge-sim")
     def hedge_sim(body: HedgeSimIn):

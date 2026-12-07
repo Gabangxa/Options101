@@ -339,7 +339,9 @@ class Position:
     def max_gain(self) -> float | None:
         if self._net_call_qty() > 1e-12:
             return None
-        return max(self.payoff_at_expiry(x) for x in self._scan_points())
+        # from a price of zero, as max_loss does: a put spread's best case is there, where
+        # settlement fees, a share of the index price, vanish
+        return max(self.payoff_at_expiry(x) for x in [1e-9, *self._scan_points()])
 
     def max_loss(self) -> float:
         worst = min(self.payoff_at_expiry(x) for x in [1e-9, *self._scan_points()])
