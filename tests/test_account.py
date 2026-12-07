@@ -1,0 +1,429 @@
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from cryptoptions import price  # noqa: E402
+from cryptoptions.account import (  # noqa: E402
+    AccountError,
+    BybitAccount,
+    Credentials,
+    Fill,
+    HeldOption,
+    entry_from_fills,
+    find_credentials,
+    sign,
+)
+from cryptoptions.app.server import create_app  # noqa: E402
+from cryptoptions.market import DemoSource  # noqa: E402
+from cryptoptions.symbols import parse_symbol, year_fraction  # noqa: E402
+
+KEY, SECRET = "testkey0000abcd", "never-show-this-secret"
+NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
+DAY_MS = 86_400_000
+
+
+def ms(when: datetime) -> int:
+    return int(when.timestamp() * 1000)
+
+
+# ---------------------------------------------------------------------------
+# signing and credentials
+
+
+def test_signature_is_bybits_hmac_of_timestamp_key_window_and_query():
+    # the order Bybit's docs give for a GET: timestamp, API key, receive window, query string
+    query = "category=option&symbol=BTC-29JUL22-25000-C"
+    expected = hmac.new(b"secret", f"1658384314791XXXXXXXXXX5000{query}".encode(), hashlib.sha256).hexdigest()
+    assert sign("secret", 1658384314791, "XXXXXXXXXX", 5000, query) == expected
+
+
+def test_credentials_from_the_environment_win_over_the_file(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("BYBIT_API_KEY=fromfile\nBYBIT_API_SECRET=filesecret\n")
+    creds = find_credentials({"BYBIT_API_KEY": "fromenv", "BYBIT_API_SECRET": "envsecret"}, env_file)
+    assert (creds.api_key, creds.api_secret) == ("fromenv", "envsecret")
+
+
+def test_credentials_from_a_dotenv_file(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# Bybit, read-only\n\nexport BYBIT_API_KEY='abcd1234wxyz'\nBYBIT_API_SECRET=\"s3cr=t\"\nOTHER=1\n"
+    )
+    creds = find_credentials({}, env_file)
+    assert (creds.api_key, creds.api_secret) == ("abcd1234wxyz", "s3cr=t")
+    assert creds.fingerprint == "abcd…wxyz"
+
+
+def test_no_credentials_anywhere_is_none(tmp_path):
+    assert find_credentials({}, tmp_path / "missing.env") is None
+    assert find_credentials({}, None) is None
+
+
+def test_a_key_without_its_secret_is_named(tmp_path):
+    with pytest.raises(AccountError, match="BYBIT_API_SECRET"):
+        find_credentials({"BYBIT_API_KEY": "abc"}, None)
+
+
+def test_the_secret_is_not_in_the_repr():
+    assert SECRET not in repr(Credentials(KEY, SECRET))
+    assert SECRET not in repr(BybitAccount(Credentials(KEY, SECRET)))
+
+
+# ---------------------------------------------------------------------------
+# rebuilding the entry from fills
+
+SYMBOL = "BTC-27NOV26-110000-C-USDT"
+OPTION = parse_symbol(SYMBOL)
+
+
+def fill(side: int, qty: float, days_ago: float, price_: float = 1000.0, fee: float = 3.0,
+         index: float = 100_000.0, underlying: float = 100_500.0) -> Fill:
+    return Fill(side=side, qty=qty, price=price_, fee=fee, time=NOW - timedelta(days=days_ago),
+                index_price=index, underlying_price=underlying)
+
+
+def held(side: int = 1, size: float = 1.0, avg: float = 1000.0) -> HeldOption:
+    return HeldOption(symbol=SYMBOL, side=side, size=size, avg_price=avg, mark_price=1100.0,
+                      unrealised_pnl=0.0, created=None)
+
+
+def test_entry_from_a_single_buy():
+    entry = entry_from_fills([fill(1, 1.0, 3, fee=4.5, index=99_000.0)], held())
+    assert entry.complete
+    assert entry.opened == NOW - timedelta(days=3)
+    assert entry.fees == pytest.approx(4.5)
+    assert entry.index_price == pytest.approx(99_000.0)
+
+
+def test_entry_iv_is_implied_by_the_fill_price():
+    # a fill priced at 60% volatility, at the underlying price and time left when it filled
+    t = year_fraction(OPTION.expiry, NOW - timedelta(days=2))
+    paid = price(100_500.0, OPTION.strike, t, 0.60, OPTION.option_type)
+    entry = entry_from_fills([fill(1, 1.0, 2, price_=paid)], held(avg=paid))
+    assert entry.iv == pytest.approx(0.60, abs=1e-6)
+
+
+def test_an_earlier_round_trip_in_the_same_option_is_not_part_of_the_entry():
+    fills = [fill(1, 2.0, 1, fee=6.0, index=101_000.0),       # newest first: the current position
+             fill(-1, 1.0, 10, fee=3.0), fill(1, 1.0, 12, fee=3.0, index=90_000.0)]
+    entry = entry_from_fills(fills, held(size=2.0))
+    assert entry.complete
+    assert entry.opened == NOW - timedelta(days=1)
+    assert entry.fees == pytest.approx(6.0)
+    assert entry.index_price == pytest.approx(101_000.0)
+
+
+def test_a_partial_close_leaves_the_fees_of_what_is_still_held():
+    fills = [fill(-1, 1.0, 1, fee=2.0), fill(1, 2.0, 5, fee=8.0)]
+    entry = entry_from_fills(fills, held(size=1.0))
+    assert entry.complete
+    assert entry.opened == NOW - timedelta(days=5)
+    assert entry.fees == pytest.approx(4.0)          # half of the 8 paid to open two
+
+
+def test_adds_at_different_times_are_weighted_by_size():
+    fills = [fill(1, 3.0, 1, fee=3.0, index=110_000.0), fill(1, 1.0, 4, fee=1.0, index=100_000.0)]
+    entry = entry_from_fills(fills, held(size=4.0))
+    assert entry.opened == NOW - timedelta(days=4)
+    assert entry.fees == pytest.approx(4.0)
+    assert entry.index_price == pytest.approx(107_500.0)
+
+
+def test_a_sale_that_flips_a_long_into_a_short_opens_only_the_short_part():
+    # long 1, then sell 3: short 2, opened by two thirds of that one sale
+    fills = [fill(-1, 3.0, 1, fee=9.0), fill(1, 1.0, 6, fee=3.0)]
+    entry = entry_from_fills(fills, held(side=-1, size=2.0))
+    assert entry.complete
+    assert entry.opened == NOW - timedelta(days=1)
+    assert entry.fees == pytest.approx(6.0)
+
+
+def test_history_that_runs_out_marks_the_entry_incomplete():
+    entry = entry_from_fills([fill(1, 1.0, 2)], held(size=3.0))
+    assert not entry.complete
+    assert entry_from_fills([], held()) is None
+
+
+# ---------------------------------------------------------------------------
+# the client, against a local fake of Bybit
+
+
+def ok(result: dict) -> dict:
+    return {"retCode": 0, "retMsg": "OK", "result": result, "time": ms(NOW)}
+
+
+def key_info(read_only: int = 1, expires: str = "2027-01-25T14:23:38Z") -> dict:
+    return ok({"readOnly": read_only, "expiredAt": expires, "apiKey": KEY, "secret": ""})
+
+
+def position_row(symbol: str, side: str = "Buy", size: str = "1", avg: str = "1000",
+                 mark: str = "1100", created: datetime = NOW - timedelta(days=3)) -> dict:
+    return {"symbol": symbol, "side": side, "size": size, "avgPrice": avg, "markPrice": mark,
+            "unrealisedPnl": "100", "createdTime": str(ms(created)), "delta": "0.5"}
+
+
+def execution_row(symbol: str, side: str, qty: str, when: datetime, price_: str = "1000",
+                  fee: str = "3", underlying: str = "100500", exec_id: str = "e1", kind: str = "Trade") -> dict:
+    return {"symbol": symbol, "side": side, "execQty": qty, "execPrice": price_, "execFee": fee,
+            "execTime": str(ms(when)), "execId": exec_id, "execType": kind,
+            "indexPrice": "100000", "underlyingPrice": underlying, "tradeIv": "0.5", "markIv": "0.5"}
+
+
+@pytest.fixture
+def account(fake_bybit):
+    url, state = fake_bybit
+    return BybitAccount(Credentials(KEY, SECRET), base_url=url, clock=lambda: NOW.timestamp()), state
+
+
+def test_requests_are_signed_and_never_carry_the_secret(account):
+    acct, state = account
+    state["routes"]["/v5/user/query-api"] = key_info()
+    acct.key_info()
+    path, headers = state["requests"][0], state["headers"][0]
+    query = urlsplit(path).query
+    assert headers["X-BAPI-API-KEY"] == KEY
+    assert headers["X-BAPI-TIMESTAMP"] == str(ms(NOW))
+    expected = sign(SECRET, ms(NOW), KEY, int(headers["X-BAPI-RECV-WINDOW"]), query)
+    assert headers["X-BAPI-SIGN"] == expected
+    assert SECRET not in path and SECRET not in str(headers)
+
+
+def test_key_info_reads_read_only_and_expiry(account):
+    acct, state = account
+    state["routes"]["/v5/user/query-api"] = key_info(1, "2027-01-25T14:23:38Z")
+    info = acct.key_info()
+    assert info.read_only
+    assert info.expires == datetime(2027, 1, 25, 14, 23, 38, tzinfo=timezone.utc)
+
+
+def test_a_key_bound_to_ip_addresses_has_no_expiry(account):
+    acct, state = account
+    state["routes"]["/v5/user/query-api"] = key_info(0, "1970-01-01T00:00:00Z")
+    info = acct.key_info()
+    assert not info.read_only
+    assert info.expires is None
+
+
+def test_positions_follow_the_cursor_and_skip_empty_rows(account):
+    acct, state = account
+
+    def pages(query):
+        assert query["category"] == "option"
+        if query.get("cursor") == "page2":
+            return ok({"list": [position_row("ETH-27NOV26-4000-P-USDT", "Sell", "2", "150")], "nextPageCursor": ""})
+        return ok({"list": [position_row(SYMBOL), position_row("BTC-27NOV26-90000-P-USDT", "", "0")],
+                   "nextPageCursor": "page2"})
+
+    state["routes"]["/v5/position/list"] = pages
+    held_now = acct.positions()
+    assert [(h.symbol, h.side, h.size, h.avg_price) for h in held_now] == [
+        (SYMBOL, 1, 1.0, 1000.0), ("ETH-27NOV26-4000-P-USDT", -1, 2.0, 150.0)]
+    assert held_now[0].created == NOW - timedelta(days=3)
+
+
+def test_fills_are_read_back_in_seven_day_windows_until_the_entry_is_found(account):
+    acct, state = account
+    opened = NOW - timedelta(days=9)
+
+    def executions(query):
+        start, end = int(query["startTime"]), int(query["endTime"])
+        assert end - start <= 7 * DAY_MS
+        rows = [execution_row(SYMBOL, "Buy", "1", opened, exec_id="open")] if start <= ms(opened) <= end else []
+        return ok({"list": rows, "nextPageCursor": ""})
+
+    state["routes"]["/v5/execution/list"] = executions
+    entry = acct.entry(HeldOption(SYMBOL, 1, 1.0, 1000.0, 1100.0, 0.0, NOW - timedelta(days=30)))
+    assert entry.complete and entry.opened == opened
+    windows = [parse_qs(urlsplit(p).query) for p in state["requests"]]
+    assert windows[0]["baseCoin"] == ["BTC"]          # Bybit would otherwise not look past BTC
+    assert len(windows) == 2                          # found in the second week back: no third request
+    assert int(windows[1]["endTime"][0]) < int(windows[0]["startTime"][0])   # no overlap
+
+
+def test_the_entry_is_fetched_once_while_the_position_is_unchanged(account):
+    acct, state = account
+    state["routes"]["/v5/execution/list"] = ok({"list": [execution_row(SYMBOL, "Buy", "1", NOW - timedelta(days=1))],
+                                                "nextPageCursor": ""})
+    position = HeldOption(SYMBOL, 1, 1.0, 1000.0, 1100.0, 0.0, NOW - timedelta(days=2))
+    acct.entry(position)
+    acct.entry(position)
+    assert len(state["requests"]) == 1
+
+
+def test_funding_rows_do_not_change_the_size(account):
+    acct, state = account
+    state["routes"]["/v5/execution/list"] = ok({"list": [
+        execution_row(SYMBOL, "Sell", "5", NOW - timedelta(hours=1), kind="Funding", exec_id="f"),
+        execution_row(SYMBOL, "Buy", "1", NOW - timedelta(days=1), exec_id="b"),
+    ], "nextPageCursor": ""})
+    entry = acct.entry(HeldOption(SYMBOL, 1, 1.0, 1000.0, 1100.0, 0.0, NOW - timedelta(days=2)))
+    assert entry.complete and entry.opened == NOW - timedelta(days=1)
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_a_key_bybit_refuses_reads_as_advice(account, status):
+    acct, state = account
+    state["status"] = status
+    state["routes"]["/v5/user/query-api"] = {"retCode": 10003, "retMsg": "API key is invalid.", "result": {}}
+    with pytest.raises(AccountError, match="does not recognise this API key"):
+        acct.key_info()
+
+
+def test_an_unauthorised_answer_without_a_body_still_reads_as_advice(account):
+    acct, state = account
+    state["status"], state["body"] = 401, b""
+    with pytest.raises(AccountError, match="did not accept"):
+        acct.key_info()
+
+
+# ---------------------------------------------------------------------------
+# the /api/account endpoint
+
+
+def test_without_a_key_the_panel_says_how_to_connect(fake_bybit):
+    url, state = fake_bybit
+    data = TestClient(create_app(demo=False)).get("/api/account").json()
+    assert data["connected"] is False and data["reason"] == "no_key"
+    assert state["requests"] == []
+
+
+def test_a_credentials_problem_is_shown_on_the_page():
+    data = TestClient(create_app(demo=False, account_problem="BYBIT_API_SECRET is not set.")).get("/api/account").json()
+    assert data["connected"] is False and data["reason"] == "problem"
+    assert "BYBIT_API_SECRET" in data["message"]
+
+
+def test_demo_positions_are_valued_after_fees():
+    data = TestClient(create_app(demo=True)).get("/api/account?fee_rate_pct=0.03").json()
+    assert data["connected"] and data["source"] == "demo"
+    legs = [leg for g in data["groups"] for leg in g["legs"]]
+    assert legs and any(leg["side"] == "sell" for leg in legs)
+    for leg in legs:
+        assert leg["pnl"] == pytest.approx(leg["value"] - leg["paid"] - leg["closing_fees"])
+        assert leg["entry"]["iv"] > 0 and leg["iv_now"] > 0
+    t = data["totals"]
+    assert t["pnl"] == pytest.approx(sum(leg["pnl"] for leg in legs))
+    assert t["value"] == pytest.approx(sum(leg["value"] for leg in legs))
+
+
+def demo_symbols(coin: str = "BTC"):
+    """A call and a put a little out of the money, in a demo expiry at least five days away."""
+    chain = DemoSource().chain(coin)
+    expiry = next(e for e in chain.expiries if e.days >= 5)
+    call = next(r.call.symbol for r in expiry.rows if r.strike >= expiry.forward * 1.03)
+    put = next(r.put.symbol for r in reversed(expiry.rows) if r.strike <= expiry.forward * 0.97)
+    return call, put
+
+
+@pytest.fixture
+def live_account(fake_bybit):
+    """The app on demo prices, reading positions through the real client from the fake Bybit."""
+    url, state = fake_bybit
+    acct = BybitAccount(Credentials(KEY, SECRET), base_url=url)
+    state["routes"]["/v5/user/query-api"] = key_info(1, (datetime.now(timezone.utc) + timedelta(days=60))
+                                                     .strftime("%Y-%m-%dT%H:%M:%SZ"))
+    state["routes"]["/v5/execution/list"] = ok({"list": [], "nextPageCursor": ""})
+    return TestClient(create_app(demo=True, account=acct)), state
+
+
+def test_live_positions_are_grouped_by_expiry(live_account):
+    client, state = live_account
+    call, put = demo_symbols()
+    state["routes"]["/v5/position/list"] = ok({"list": [position_row(call, avg="900"), position_row(put, "Sell", "1", "500")],
+                                               "nextPageCursor": ""})
+    data = client.get("/api/account").json()
+    assert data["connected"] and data["source"] == "bybit"
+    assert data["key"]["read_only"] and 59 < data["key"]["days_left"] <= 60
+    [group] = data["groups"]
+    assert {leg["symbol"] for leg in group["legs"]} == {call, put}
+    assert group["view"]["ok"] is False            # a sold put on its own cannot be viewed with the call
+    sold = next(leg for leg in group["legs"] if leg["symbol"] == put)
+    assert sold["side"] == "sell" and sold["paid"] == pytest.approx(-500.0)
+    # no fills came back, so there is no entry to show and no entry fees to count
+    assert sold["entry"] is None and sold["entry_fees"] is None
+
+
+def test_a_bought_option_can_be_viewed_at_its_entry(live_account):
+    client, state = live_account
+    call, _ = demo_symbols()
+    state["routes"]["/v5/position/list"] = ok({"list": [position_row(call, avg="900")], "nextPageCursor": ""})
+    group = client.get("/api/account").json()["groups"][0]
+    assert group["view"] == {"ok": True, "reason": None}
+
+
+def test_a_key_that_can_trade_is_refused_before_positions_are_read(live_account):
+    client, state = live_account
+    state["routes"]["/v5/user/query-api"] = key_info(read_only=0)
+    data = client.get("/api/account").json()
+    assert data["connected"] is False and data["reason"] == "not_read_only"
+    assert not any("/v5/position/list" in p for p in state["requests"])
+
+
+def test_an_option_missing_from_the_chain_does_not_hide_the_others(live_account):
+    client, state = live_account
+    call, _ = demo_symbols()
+    gone = "BTC-2JAN26-100000-C-USDT"
+    state["routes"]["/v5/position/list"] = ok({"list": [position_row(call), position_row(gone)], "nextPageCursor": ""})
+    data = client.get("/api/account").json()
+    legs = {leg["symbol"]: leg for g in data["groups"] for leg in g["legs"]}
+    assert legs[call]["priced"] and not legs[gone]["priced"]
+    assert data["totals"]["unpriced"] == 1
+    assert data["totals"]["value"] == pytest.approx(legs[call]["value"])
+
+
+def test_bybit_refusing_the_key_is_shown_without_the_secret(live_account):
+    client, state = live_account
+    state["routes"]["/v5/user/query-api"] = {"retCode": 33004, "retMsg": "Your api key has expired", "result": {}}
+    r = client.get("/api/account")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["connected"] is False and data["reason"] == "problem"
+    assert "expired" in data["message"]
+    assert SECRET not in r.text
+
+
+def test_other_bybit_errors_are_a_bad_gateway(live_account):
+    client, state = live_account
+    state["routes"]["/v5/position/list"] = {"retCode": 10006, "retMsg": "Too many visits!", "result": {}}
+    r = client.get("/api/account")
+    assert r.status_code == 502
+    assert "10006" in r.json()["detail"] and SECRET not in r.text
+
+
+# ---------------------------------------------------------------------------
+# viewing a held position in the what-if tools
+
+
+def test_analyze_uses_your_entry_prices_and_the_fees_you_paid():
+    call, _ = demo_symbols()
+    client = TestClient(create_app(demo=True))
+    body = {"coin": "BTC", "legs": [{"symbol": call, "side": "buy", "quantity": 2, "entry_price": 123.0}],
+            "entry_fees": 7.5}
+    data = client.post("/api/analyze", json=body).json()
+    assert data["legs"][0]["entry_price"] == 123.0
+    assert data["max_loss"] == pytest.approx(2 * 123.0 + 7.5, rel=1e-6)
+
+
+def test_the_app_answers_only_to_its_own_host_names():
+    client = TestClient(create_app(demo=True, allowed_hosts=["127.0.0.1", "localhost"]), base_url="http://127.0.0.1:8000")
+    assert client.get("/api/account").status_code == 200
+    # a page on another site, pointed at this computer by DNS rebinding, names its own host
+    assert client.get("/api/account", headers={"Host": "attacker.example:8000"}).status_code == 400
+
+
+def test_a_position_too_large_for_the_builder_is_shown_but_not_viewable(live_account):
+    client, state = live_account
+    call, _ = demo_symbols()
+    state["routes"]["/v5/position/list"] = ok({"list": [position_row(call, size="20000")], "nextPageCursor": ""})
+    group = client.get("/api/account").json()["groups"][0]
+    assert group["legs"][0]["priced"] and group["view"]["ok"] is False
+    assert "10,000" in group["view"]["reason"]

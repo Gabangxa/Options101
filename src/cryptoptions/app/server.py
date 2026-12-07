@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import urllib.error
 from dataclasses import asdict
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from ..account import AccountError, DemoAccount, HeldOption, KeyInfo
+from ..black76 import greeks
 from ..gamma import breakeven_move, daily_moves_pct, gross_gamma, realized_vol, rms_move_pct
 from ..hedging import (
     FUNDING_PCT,
@@ -28,9 +31,11 @@ from ..hedging import (
 )
 from ..market import BybitSource, Chain, DemoSource
 from ..position import FeeSchedule, Leg, Position, PositionError
-from ..symbols import parse_symbol
+from ..symbols import parse_symbol, year_fraction
 
 STATIC = Path(__file__).parent / "static"
+# sorts after every real expiry
+LAST = datetime.max.replace(tzinfo=timezone.utc)
 # Daily moves shown against the break-even line; one more close than that is fetched.
 HISTORY_MOVES = 30
 
@@ -39,6 +44,8 @@ class LegIn(BaseModel):
     symbol: str
     side: str = Field(pattern="^(buy|sell)$")
     quantity: float = Field(gt=0, le=10_000)
+    # the price you got, for a position already held; None prices it at today's market
+    entry_price: float | None = Field(None, ge=0, le=1e9)
 
 
 class AnalyzeIn(BaseModel):
@@ -50,6 +57,7 @@ class AnalyzeIn(BaseModel):
     price_at: str = Field("market", pattern="^(market|mark)$")
     include_fees: bool = True
     fee_rate_pct: float = Field(0.03, ge=0, le=1)   # trading fee rate, percent of the index price
+    entry_fees: float | None = Field(None, ge=0, le=1e9)   # what was paid to open a position already held
 
 
 class HedgeSimIn(BaseModel):
@@ -68,11 +76,14 @@ class HedgeSimIn(BaseModel):
 
 def position_from_legs(
     chain: Chain, legs: list[LegIn], price_at: str, fee_rate: float | None = None,
+    entry_fees: float | None = None,
 ) -> tuple[Position, float, list[dict]]:
     """The position the legs describe, entered at today's prices, with its forward and each leg's details.
 
     Analyze and the hedge simulator both build positions here, so they price them the same way.
     ``fee_rate`` is Bybit's option trading fee rate as a decimal; None leaves option fees out.
+    A leg with an ``entry_price`` is entered at that price, and ``entry_fees`` replaces the
+    worked-out opening fees: both describe a position already held.
     """
     built: list[Leg] = []
     forward = None
@@ -92,7 +103,9 @@ def position_from_legs(
             )
         parsed = parse_symbol(item.symbol)
         side = 1 if item.side == "buy" else -1
-        if price_at == "mark":
+        if item.entry_price is not None:
+            entry = item.entry_price
+        elif price_at == "mark":
             entry = quote.mark
         else:
             entry = quote.ask if side == 1 else quote.bid
@@ -114,15 +127,31 @@ def position_from_legs(
         })
     fees = FeeSchedule.bybit(chain.coin, built[0].expiry, fee_rate) if fee_rate is not None and built else None
     try:
-        position = Position(built, fees, index=forward)
+        position = Position(built, fees, index=forward, entry_fees=entry_fees)
     except PositionError as exc:
         raise HTTPException(422, str(exc)) from exc
     return position, forward, details
 
 
-def create_app(demo: bool = False) -> FastAPI:
+def create_app(
+    demo: bool = False, account=None, account_problem: str | None = None,
+    allowed_hosts: list[str] | None = None,
+) -> FastAPI:
+    """The app. ``account`` reads your Bybit positions; demo mode brings its own sample one.
+
+    ``account_problem`` is why no account could be set up, such as a key without its secret,
+    shown on the page in place of your positions. ``allowed_hosts`` limits the host names
+    the app answers to.
+    """
     source = DemoSource() if demo else BybitSource()
+    if account is None and demo:
+        account = DemoAccount(source)
     app = FastAPI(title="Options101", docs_url="/api/docs", redoc_url=None)
+    if allowed_hosts:
+        # A web page on another site can point its own name at 127.0.0.1 and then read this
+        # app as if it were that site (DNS rebinding). Answering only to the names the app is
+        # opened by stops that, and keeps your positions on this computer.
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc: RequestValidationError):
@@ -135,6 +164,8 @@ def create_app(demo: bool = False) -> FastAPI:
         # One mapping from source errors to HTTP errors, shared by every endpoint that reads the market.
         try:
             return fetch()
+        except AccountError:
+            raise     # a key Bybit refused: the caller shows it as advice, not as an outage
         except KeyError as exc:
             raise HTTPException(404, not_found) from exc
         except urllib.error.HTTPError as exc:
@@ -193,7 +224,7 @@ def create_app(demo: bool = False) -> FastAPI:
     def analyze(body: AnalyzeIn):
         chain = load_chain(body.coin)
         fee_rate = body.fee_rate_pct / 100 if body.include_fees else None
-        position, forward, details = position_from_legs(chain, body.legs, body.price_at, fee_rate)
+        position, forward, details = position_from_legs(chain, body.legs, body.price_at, fee_rate, body.entry_fees)
         fees = position.fees if position.fees_on else None
 
         result = position.analyze(
@@ -223,6 +254,152 @@ def create_app(demo: bool = False) -> FastAPI:
             "delivery_fee_applies": bool(fees and fees.charge_delivery),
         })
         return out
+
+    def key_out(info: KeyInfo) -> dict:
+        days_left = None
+        if info.expires is not None:
+            days_left = (info.expires - datetime.now(timezone.utc)).total_seconds() / 86400.0
+        return {
+            "fingerprint": account.fingerprint, "read_only": info.read_only,
+            "expires": info.expires.isoformat() if info.expires else None, "days_left": days_left,
+        }
+
+    def held_leg(held: HeldOption, chains: dict, fee_rate: float) -> dict:
+        """One option you hold, valued at Bybit's mark as if closed now, after the fees to open and close it."""
+        try:
+            option = parse_symbol(held.symbol)
+        except ValueError:
+            option = None
+        leg = {
+            "symbol": held.symbol, "side": "buy" if held.side == 1 else "sell", "size": held.size,
+            "avg_price": held.avg_price, "bybit_pnl": held.unrealised_pnl,
+            "coin": option.base if option else None, "strike": option.strike if option else None,
+            "type": option.option_type.value if option else None,
+            "priced": False, "reason": None, "entry": None, "entry_fees": None, "entry_problem": None,
+        }
+        premium = held.side * held.size * held.avg_price
+        if option is None:
+            leg.update(reason=f"{held.symbol} is not an option symbol Options101 can read.", paid=premium)
+            return leg
+        try:
+            entry = account.entry(held)
+        except AccountError:
+            raise
+        except (OSError, RuntimeError) as exc:
+            # the trade history is extra detail: the value and profit still stand without it
+            entry, leg["entry_problem"] = None, f"Your fills could not be read: {exc}"
+        if entry is not None:
+            leg["entry_fees"] = entry.fees
+            leg["entry"] = {
+                "opened": entry.opened.isoformat(), "index_price": entry.index_price,
+                "underlying_price": entry.underlying_price, "iv": entry.iv, "complete": entry.complete,
+            }
+        # fees not found in your history are left out, rather than guessed
+        leg["paid"] = premium + (entry.fees if entry else 0.0)
+
+        if option.base not in chains:
+            try:
+                chains[option.base] = load_chain(option.base)
+            except HTTPException as exc:
+                chains[option.base] = exc
+        chain = chains[option.base]
+        if isinstance(chain, HTTPException):
+            leg["reason"] = chain.detail
+            return leg
+        try:
+            expiry, quote = chain.find(held.symbol)
+            t = year_fraction(expiry.expiry, chain.as_of)
+            g = greeks(expiry.forward, option.strike, t, quote.mark_iv, option.option_type)
+        except KeyError:
+            leg["reason"] = "Not in Bybit's list of options right now: it may be expiring or settling."
+            return leg
+        except ValueError:
+            leg["reason"] = "Bybit has no implied volatility for it right now, so it cannot be valued."
+            return leg
+        signed = held.side * held.size
+        closing = FeeSchedule.bybit(option.base, option.expiry, fee_rate).trade(expiry.forward, quote.mark, held.size)
+        value = signed * quote.mark
+        pnl = value - leg["paid"] - closing
+        leg.update({
+            "priced": True, "mark": quote.mark, "iv_now": quote.mark_iv, "forward": expiry.forward,
+            "value": value, "closing_fees": closing, "pnl": pnl,
+            "pnl_pct": 100.0 * pnl / abs(premium) if premium else None,
+            "delta": signed * g.delta, "gamma": signed * g.gamma, "theta": signed * g.theta,
+        })
+        return leg
+
+    def held_group(legs: list[dict], chains: dict, fee_rate: float) -> dict:
+        """The options you hold in one coin and expiry, and whether the what-if tools can take them together."""
+        if legs[0]["coin"] is None:
+            # a symbol that could not be read sits alone, with the reason on its row
+            return {"coin": None, "code": legs[0]["symbol"], "expiry": None, "days_to_expiry": None,
+                    "entry_fees": 0.0, "legs": legs,
+                    "view": {"ok": False, "reason": legs[0]["reason"]}}
+        first = parse_symbol(legs[0]["symbol"])
+        chain = chains.get(first.base)
+        view = {"ok": False, "reason": "Some of these options cannot be valued right now."}
+        if isinstance(chain, Chain) and all(leg["priced"] for leg in legs):
+            try:
+                as_legs = [LegIn(symbol=leg["symbol"], side=leg["side"], quantity=leg["size"],
+                                 entry_price=leg["avg_price"]) for leg in legs]
+                position_from_legs(chain, as_legs, "market", fee_rate,
+                                   sum(leg["entry_fees"] or 0.0 for leg in legs))
+                view = {"ok": True, "reason": None}
+            except HTTPException as exc:
+                view = {"ok": False, "reason": exc.detail}
+            except ValidationError:
+                # held on Bybit, but beyond what the builder takes, such as more than 10,000 contracts
+                view = {"ok": False, "reason": "Too large for the what-if tools, which take up to 10,000 of each option."}
+        return {
+            "coin": first.base, "code": legs[0]["symbol"].split("-")[1],
+            "expiry": first.expiry.isoformat(),
+            "days_to_expiry": max((first.expiry - datetime.now(timezone.utc)).total_seconds() / 86400.0, 0.0),
+            "entry_fees": sum(leg["entry_fees"] or 0.0 for leg in legs),
+            "legs": sorted(legs, key=lambda leg: (leg["strike"], leg["type"])),
+            "view": view,
+        }
+
+    @app.get("/api/account")
+    def held_positions(fee_rate_pct: float = Query(0.03, ge=0, le=1)):
+        if account is None:
+            if account_problem:
+                return {"connected": False, "reason": "problem", "message": account_problem}
+            return {"connected": False, "reason": "no_key"}
+        fee_rate = fee_rate_pct / 100
+        try:
+            info = from_source(account.key_info, "Bybit did not describe this API key.")
+            if not info.read_only:
+                return {
+                    "connected": False, "reason": "not_read_only", "key": key_out(info),
+                    "message": "This API key is allowed to trade. Options101 only reads your account, so "
+                               "create a read-only key on Bybit and use that one instead.",
+                }
+            held = from_source(account.positions, "Bybit returned no positions.")
+            chains: dict = {}
+            groups: dict[tuple, list] = {}
+            for h in held:
+                leg = held_leg(h, chains, fee_rate)
+                # soonest expiry first; a symbol that could not be read goes last, on its own
+                key = (parse_symbol(h.symbol).expiry, leg["coin"]) if leg["coin"] else (LAST, h.symbol)
+                groups.setdefault(key, []).append(leg)
+        except AccountError as exc:
+            return {"connected": False, "reason": "problem", "message": str(exc)}
+        out = [held_group(legs, chains, fee_rate) for _, legs in sorted(groups.items(), key=lambda kv: kv[0])]
+        priced = [leg for legs in groups.values() for leg in legs if leg["priced"]]
+        return {
+            "connected": True, "source": account.name, "key": key_out(info),
+            "as_of": datetime.now(timezone.utc).isoformat(), "fee_rate_pct": fee_rate_pct,
+            "groups": out,
+            "totals": {
+                "paid": sum(leg["paid"] for leg in priced),
+                "value": sum(leg["value"] for leg in priced),
+                "closing_fees": sum(leg["closing_fees"] for leg in priced),
+                "pnl": sum(leg["pnl"] for leg in priced),
+                "bybit_pnl": sum(leg["bybit_pnl"] for leg in priced),
+                "theta": sum(leg["theta"] for leg in priced),
+                "unpriced": sum(not leg["priced"] for legs in groups.values() for leg in legs),
+            },
+        }
 
     @app.post("/api/hedge-sim")
     def hedge_sim(body: HedgeSimIn):

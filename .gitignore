@@ -7,3 +7,7 @@ dist/
 build/
 raw/
 *.csv
+
+# API keys: never committed
+.env
+.env.*

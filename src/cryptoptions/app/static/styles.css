@@ -317,6 +317,42 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
 
 .foot { color: var(--muted); font-size: 0.8rem; }
 
+/* your Bybit positions */
+.book { padding: 1.25rem 1.5rem 0; }
+.book .sheet-head .sub { margin-bottom: 0; }
+.book-body { display: grid; gap: 0.75rem; margin-top: 0.75rem; min-width: 0; }
+.book-total { max-width: 80ch; }
+.book-total b { font-weight: 650; }
+.book-empty { display: grid; gap: 0.5rem; max-width: 70ch; }
+.book-empty pre { margin: 0.35rem 0 0; padding: 0.5rem 0.75rem; border-radius: 6px; background: var(--strike-bg); font-size: 0.8rem; overflow-x: auto; }
+.book-empty code { font-size: 0.85em; }
+.expiring { color: var(--warn); }
+/* the table keeps its columns and scrolls inside the sheet on a phone, rather than the page scrolling */
+.book-scroll { overflow-x: auto; min-width: 0; }
+.holdings { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.holdings th { font-weight: 500; color: var(--muted); text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.holdings td { padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
+.holdings td small { display: block; color: var(--muted); font-size: 0.75rem; }
+.holdings .num { text-align: right; white-space: nowrap; }
+/* the notes under a number may wrap, so the number's column stays narrow */
+.holdings .num small { white-space: normal; min-width: 7rem; }
+.holdings th.num { text-align: right; }
+.holdings .day { white-space: nowrap; }
+.holdings .what { min-width: 12rem; }
+.holdings .muted { color: var(--muted); }
+.holdings .unpriced { color: var(--warn); }
+.holdings tr.group th { padding-top: 0.9rem; color: var(--ink); font-weight: 600; white-space: normal; }
+.holdings tr.group .toggle { margin-left: 0.5rem; padding: 0.15rem 0.6rem; font-size: 0.8rem; font-weight: 500; }
+.holdings tr.group small { margin-left: 0.5rem; color: var(--muted); font-weight: 400; }
+.holdings tr.viewing td, .holdings tr.viewing th { background: var(--accent-soft); }
+.coin-tag { font-size: 0.7rem; font-weight: 600; color: var(--muted); border: 1px solid var(--rule); border-radius: 4px; padding: 0 0.3rem; }
+
+/* the Bybit position being viewed in the builder */
+.held-box { margin-top: 0.75rem; }
+.held-box:empty { display: none; }
+.held-note { display: grid; gap: 0.5rem; padding: 0.6rem 0.8rem; border-radius: 8px; background: var(--accent-soft); font-size: 0.9rem; }
+.held-acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
 @media (max-width: 1100px) {
   .desk { grid-template-columns: 1fr; }
   .chain { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); }
@@ -326,7 +362,10 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
 @media (max-width: 640px) {
   .bar { flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.6rem 1rem; }
   .feed { margin-left: 0; width: 100%; }
-  .chain-head, .chain-scroll, .work { padding-left: 1rem; padding-right: 1rem; }
+  .chain-head, .chain-scroll, .work, .book { padding-left: 1rem; padding-right: 1rem; }
+  .holdings .what { min-width: 8.5rem; }
+  /* the group's header spans the scrolling table, so its button goes under the date, in view */
+  .holdings tr.group .toggle, .holdings tr.group small { display: block; width: fit-content; margin: 0.4rem 0 0; }
   .leg { grid-template-columns: 1fr auto; }
   .sens .row { grid-template-columns: 1fr auto; }
   .sens .track { grid-column: 1 / -1; grid-row: 2; }

@@ -46,6 +46,32 @@ This is off by default, and you can ignore it completely: buying an option works
 
   It charges a fee on every hedge trade (0.055%, Bybit's standard taker fee) and funding every 8 hours (0.01%), and you can change both. It leaves out the basis between the perpetual and the option's forward, the bid-ask spread when the option is closed, and Bybit's fees on the options themselves, and it keeps implied volatility at today's level. Once you hedge, you can lose more than the premium: fees, funding and price moves between re-hedges are losses of their own, so the simulator always shows the hedged worst case. Neither mode is a forecast.
 
+### Your Bybit positions
+
+With a read-only Bybit API key, the panel at the top shows the options you hold on Bybit. For each one:
+
+- **Profit or loss after fees**: what it is worth at Bybit's mark, less what you paid, the fees you paid to open it, and the fee to close it at your fee rate. Bybit's own figure, before fees, is shown under it.
+- **When you opened it**, the underlying price then, and the implied volatility you paid next to today's. These are rebuilt from your trade history, walking back from now until the fills add up to what you hold. The volatility is implied by your fill price with Black-76, like the rest of the app.
+- **Delta and time decay**, from today's prices.
+
+Options held in the same coin and expiry are grouped. **View in the what-if tools** loads a group into the builder at your average entry prices and the fees you paid, so the levers, charts and gamma tools work on what you actually hold. A group the builder cannot take, such as a sold option on its own, says why.
+
+To connect, create a key on Bybit under API management: system-generated, with **Read-only** permission. Then put it in a `.env` file in the folder you start the app from:
+
+```bash
+BYBIT_API_KEY=your key
+BYBIT_API_SECRET=your secret
+```
+
+Environment variables with the same names work too, and take precedence. `.env` is in `.gitignore`. Then restart the app.
+
+- The app only reads. It calls three read endpoints (the key's own description, your option positions, your trade history) and refuses a key that is allowed to trade.
+- The secret is never sent, logged or shown. Each request carries an HMAC signature made from it, and the app shows only the key's first and last four characters.
+- Bybit keys that are not bound to an IP address expire, typically after about three months. The panel shows the expiry date and warns two weeks ahead.
+- The app answers only to `127.0.0.1` and `localhost`, so another website cannot read your positions through your browser.
+
+`options101 --demo` shows sample positions instead.
+
 ### Fees
 
 Bybit's option fees are included by default, using the method on Bybit's [fee help page](https://www.bybit.com/en/help-center/article/Bybit-Option-Fees-Explained):
@@ -63,6 +89,7 @@ Every result (what you pay, the most you can lose and gain, break-evens, charts,
 | `cryptoptions.symbols` | Parses Bybit option symbols, time to the 08:00 UTC expiry |
 | `cryptoptions.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
 | `cryptoptions.market` | Live chains and daily and hourly closes from Bybit's public API (no key needed), and demo data |
+| `cryptoptions.account` | Your open option positions, read from Bybit with a read-only key, and how each was opened |
 | `cryptoptions.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
 | `cryptoptions.hedging` | Optional hedge simulator: delta-hedging a position with the perpetual along simulated or past hourly paths, after fees and funding |
 | `cryptoptions.app` | FastAPI server and web page |

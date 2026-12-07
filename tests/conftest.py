@@ -13,19 +13,25 @@ def fake_bybit():
     ``state["body"]`` is a dict sent as JSON, or bytes sent as they are; ``state["status"]``
     is the HTTP status. Like Bybit, a JSON list of rows is cut to the request's ``limit``.
     ``state["routes"]`` maps a URL path to its own body, for tests that need several
-    endpoints to answer differently; any other path gets ``state["body"]``.
+    endpoints to answer differently; any other path gets ``state["body"]``. A route can also
+    be a function of the parsed query string, for an endpoint whose answer depends on it.
+    ``state["headers"]`` keeps each request's headers, in the order of ``state["requests"]``.
     """
-    state = {"body": None, "status": 200, "requests": [], "routes": {}}
+    state = {"body": None, "status": 200, "requests": [], "headers": [], "routes": {}}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state["requests"].append(self.path)
-            body = state["routes"].get(urlsplit(self.path).path, state["body"])
+            state["headers"].append(self.headers)     # looked up without regard to case, as HTTP does
+            parts = urlsplit(self.path)
+            body = state["routes"].get(parts.path, state["body"])
+            if callable(body):
+                body = body({k: v[0] for k, v in parse_qs(parts.query).items()})
             if isinstance(body, bytes):
                 payload, kind = body, "text/html"
             else:
                 limit = parse_qs(urlsplit(self.path).query).get("limit")
-                if limit and "result" in body:
+                if limit and isinstance(body, dict) and "list" in (body.get("result") or {}):
                     rows = body["result"]["list"][:int(limit[0])]
                     body = {**body, "result": {**body["result"], "list": rows}}
                 payload, kind = json.dumps(body).encode(), "application/json"

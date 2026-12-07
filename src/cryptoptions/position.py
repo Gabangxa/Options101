@@ -127,8 +127,15 @@ class PositionError(ValueError):
 
 
 class Position:
-    def __init__(self, legs: list[Leg], fees: FeeSchedule | None = None, index: float | None = None):
-        """``index`` is the underlying price used for the opening fees (the forward at entry)."""
+    def __init__(
+        self, legs: list[Leg], fees: FeeSchedule | None = None, index: float | None = None,
+        entry_fees: float | None = None,
+    ):
+        """``index`` is the underlying price used for the opening fees (the forward at entry).
+
+        ``entry_fees`` replaces the opening fees worked out from ``fees`` with what was
+        actually paid, for a position already held. It only counts while fees are on.
+        """
         if not legs:
             raise PositionError("Add at least one option to build a position.")
         expiries = {leg.expiry for leg in legs}
@@ -140,6 +147,7 @@ class Position:
         if self.fees is not NO_FEES and index is None:
             raise ValueError("an index price is needed to work out fees")
         self.index = index or 0.0
+        self._entry_fees_paid = entry_fees
         self._check_long_premium()
 
     # ---- basic quantities -------------------------------------------------
@@ -158,6 +166,8 @@ class Position:
 
     @property
     def entry_fees(self) -> float:
+        if self._entry_fees_paid is not None and self.fees_on:
+            return self._entry_fees_paid
         return sum(self.fees.trade(self.index, l.entry_price, l.quantity) for l in self.legs)
 
     @staticmethod

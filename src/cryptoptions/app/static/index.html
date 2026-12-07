@@ -20,6 +20,16 @@
     <button type="button" class="theme-toggle" id="theme-toggle"></button>
   </header>
 
+  <section class="book" id="book" aria-labelledby="book-title" hidden>
+    <div class="sheet">
+      <div class="sheet-head">
+        <h2 id="book-title">Your Bybit positions</h2>
+        <p class="sub">Read from your Bybit account, valued at Bybit's marks after fees. Options101 cannot place or change orders.</p>
+      </div>
+      <div id="book-body" class="book-body"></div>
+    </div>
+  </section>
+
   <main class="desk">
     <section class="chain" aria-labelledby="chain-title">
       <div class="chain-head">
@@ -56,6 +66,7 @@
           </div>
         </div>
         <div id="legs" class="legs"></div>
+        <div id="held-box" class="held-box"></div>
         <p id="error" class="error" role="alert" hidden></p>
         <dl id="facts" class="facts" hidden></dl>
       </div>

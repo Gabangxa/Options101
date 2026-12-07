@@ -4,7 +4,7 @@ const state = {
   coin: null,
   chain: null,
   expiry: null,          // selected expiry code
-  legs: [],              // {symbol, side, quantity}
+  legs: [],              // {symbol, side, quantity}, plus entry_price (your average) on a Bybit position
   legExpiry: null,       // expiry code shared by all legs
   priceAt: "market",
   feesOn: safeGet("feesOn") !== "false",
@@ -15,6 +15,8 @@ const state = {
   history: {},           // per coin: {data, error, fetchedAt} from /api/history
   // the last hedge simulation, and the request it answered (JSON), so a result is never shown as current for other inputs
   hedge: { result: null, key: null, error: null, running: false },
+  held: null,            // the Bybit position in the builder: {coin, code, expiry, entry_fees}
+  account: { data: null, error: null },   // your Bybit positions, from /api/account
 };
 
 const $ = (id) => document.getElementById(id);
@@ -128,6 +130,11 @@ async function loadCoins() {
 function selectCoin(coin) {
   if (coin === state.coin) return;
   if (state.legs.length && !confirm(`Switching to ${coin} clears your current position. Continue?`)) return;
+  switchCoin(coin);
+}
+
+function switchCoin(coin) {
+  legsChanged();
   state.coin = coin;
   state.legs = [];
   state.legExpiry = null;
@@ -242,6 +249,7 @@ function addLeg(symbol, side) {
     showError("All options in a position must share one expiry. Clear the position to use another date.");
     return;
   }
+  legsChanged();
   const existing = state.legs.find((l) => l.symbol === symbol);
   if (existing) {
     if (existing.side === side) existing.quantity += 1;
@@ -267,6 +275,7 @@ function revealWork() {
 }
 
 function removeLeg(symbol) {
+  legsChanged();
   state.legs = state.legs.filter((l) => l.symbol !== symbol);
   if (!state.legs.length) { state.legExpiry = null; state.analysis = null; resetLevers(); }
   renderExpiries();
@@ -309,6 +318,7 @@ function exampleTrades() {
 
 function useExample(ex) {
   hideError();
+  legsChanged();
   state.legs = ex.legs.map((l) => ({ ...l }));
   state.legExpiry = state.expiry;
   resetLevers();
@@ -353,6 +363,7 @@ function renderPosition() {
   $("facts").hidden = !showWork;
 
   document.querySelector(".desk").classList.toggle("has-position", state.legs.length > 0);
+  renderHeldBox();
   if (!state.legs.length) {
     box.replaceChildren(renderStart());
     return;
@@ -365,7 +376,7 @@ function renderPosition() {
     const total = d ? d.entry_price * leg.quantity : null;
     const sideBtn = (s) => el("button", {
       type: "button", class: s, "aria-pressed": String(leg.side === s),
-      onclick: () => { leg.side = s; renderPosition(); renderChain(); analyze(); },
+      onclick: () => { legsChanged(); leg.side = s; renderPosition(); renderChain(); analyze(); },
     }, s === "buy" ? "Buy" : "Sell");
     const warn = d && d.spread_iv_points != null && d.spread_iv_points > 5
       ? el("p", { class: "warn" }, `Wide market: bid and ask are ${d.spread_iv_points.toFixed(1)} vol points apart, so getting in and out is costly.`)
@@ -379,7 +390,7 @@ function renderPosition() {
           "aria-label": `Quantity for ${leg.symbol}`,
           onchange: (ev) => {
             const v = Number(ev.target.value);
-            if (v > 0) { leg.quantity = v; analyze(); } else ev.target.value = String(leg.quantity);
+            if (v > 0) { legsChanged(); leg.quantity = v; renderPosition(); analyze(); } else ev.target.value = String(leg.quantity);
           },
         })),
       el("div", { class: "cost" }, total == null ? "" : money(total, ref),
@@ -411,7 +422,7 @@ async function runAnalyze() {
   try {
     const result = await api("/api/analyze", {
       coin: state.coin, legs: state.legs, price_at: state.priceAt,
-      include_fees: state.feesOn, fee_rate_pct: state.feeRate,
+      include_fees: state.feesOn, fee_rate_pct: state.feeRate, entry_fees: state.held?.entry_fees ?? null,
       move_pct: Number($("move").value), days_elapsed: Number($("days").value), iv_change: Number($("iv").value),
     });
     if (seq !== analyzeSeq) return;
@@ -465,7 +476,7 @@ function renderFacts(a) {
     : a.delivery_fee_applies ? ` If it expires in the money, a ${a.delivery_fee_rate_pct.toFixed(3).replace(/0+$/, "")}% settlement fee applies instead.`
     : " No settlement fee on daily options.";
   const items = [
-    ["You pay", `${money(a.net_premium + a.entry_fees, ref)} USDT`,
+    [state.held ? "You paid" : "You pay", `${money(a.net_premium + a.entry_fees, ref)} USDT`,
       fees ? `premium ${money(a.net_premium, ref)} plus fees ${money(a.entry_fees, ref)}`
         : `${pct(100 * a.net_premium / (a.forward * Math.max(...a.legs.map((l) => l.quantity))), 2, false)} of the ${state.coin} price`],
     ["Most you can lose", `${money(a.max_loss, ref)} USDT`, fees ? "if the options expire worthless, fees included" : "if the options expire worthless"],
@@ -1220,6 +1231,216 @@ function replayChart(r) {
   return root;
 }
 
+/* ---------- your Bybit positions ---------- */
+
+let accountTimer = null;
+let accountSeq = 0;
+
+function shortDate(date) {
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function legsChanged() {
+  // a held position changed in the builder is a new what-if, priced at today's market like any other
+  if (!state.held) return;
+  state.held = null;
+  for (const l of state.legs) delete l.entry_price;
+  renderAccount();   // its expiry is no longer the one on screen
+}
+
+function stopViewing() {
+  state.held = null;
+  state.legs = [];
+  state.legExpiry = null;
+  state.analysis = null;
+  forgetHedgeRun();
+  resetLevers();
+  renderExpiries();
+  renderChain();
+  renderPosition();
+  renderAccount();
+}
+
+function isViewing(g) {
+  return state.held?.coin === g.coin && state.held?.code === g.code;
+}
+
+function viewHeld(g) {
+  if (state.legs.length && !isViewing(g) && !confirm("This replaces the position you are building. Continue?")) return;
+  hideError();
+  if (g.coin !== state.coin) switchCoin(g.coin);
+  state.legs = g.legs.map((l) => ({ symbol: l.symbol, side: l.side, quantity: l.size, entry_price: l.avg_price }));
+  state.legExpiry = state.expiry = g.code;
+  state.held = { coin: g.coin, code: g.code, expiry: g.expiry, entry_fees: g.entry_fees };
+  state.scrolledFor = null;
+  forgetHedgeRun();
+  resetLevers();
+  if (state.chain?.coin === g.coin) { renderExpiries(); renderChain(); }
+  renderPosition();
+  renderAccount();
+  // the server prices it from its own chain, so this need not wait for the page's chain of a new coin
+  analyze({ reveal: true });
+}
+
+function renderHeldBox() {
+  const box = $("held-box");
+  const h = state.held;
+  if (!h || !state.legs.length) { box.replaceChildren(); return; }
+  box.replaceChildren(el("div", { class: "held-note" },
+    el("p", {}, el("b", {}, `Your Bybit position in ${h.coin}, expiring ${shortDate(new Date(h.expiry))}`),
+      ", at your average entry prices and the fees you paid. Changing the options here starts a new what-if at today's prices."),
+    el("div", { class: "held-acts" },
+      el("button", { type: "button", class: "toggle", onclick: stopViewing }, "Stop viewing"))));
+}
+
+async function loadAccount() {
+  clearTimeout(accountTimer);
+  const seq = ++accountSeq;
+  try {
+    const data = await api(`/api/account?fee_rate_pct=${encodeURIComponent(state.feeRate)}`);
+    if (seq !== accountSeq) return;
+    state.account = { data, error: null };
+  } catch (e) {
+    if (seq !== accountSeq) return;
+    // the page is served fresh from disk, so it can be newer than a server started earlier
+    const old = e.message === "Not Found";
+    // the last numbers stay on screen, with the reason they are not updating
+    state.account = { data: state.account.data,
+      error: old ? "Restart Options101 to see your Bybit positions: the server running now is older than this page." : e.message };
+  }
+  // prices move, so values do too; a missing or refused key is only checked again on restart
+  if (state.account.error || state.account.data?.connected) accountTimer = setTimeout(loadAccount, REFRESH_MS);
+  renderAccount();
+}
+
+function renderAccount() {
+  // a fault here stays in this section: the chain and the builder keep working
+  try {
+    drawAccount();
+  } catch (e) {
+    console.error(e);
+    $("book").hidden = false;
+    $("book-body").replaceChildren(el("p", { class: "error" }, `Your positions could not be shown: ${e.message}`));
+  }
+}
+
+function drawAccount() {
+  const { data, error } = state.account;
+  $("book").hidden = !data && !error;
+  if ($("book").hidden) return;
+  const out = [];
+  if (error) out.push(el("p", { class: "error" }, error));
+  if (data && !data.connected) out.push(notConnected(data));
+  else if (data) {
+    const legs = data.groups.flatMap((g) => g.legs);
+    if (legs.length) out.push(accountTotals(data.totals, legs), el("div", { class: "book-scroll" }, holdingsTable(data.groups)));
+    else out.push(el("p", { class: "sub" }, "No open option positions on Bybit."));
+    out.push(keyLine(data));
+  }
+  $("book-body").replaceChildren(...out);
+}
+
+function notConnected(data) {
+  if (data.reason !== "no_key") {
+    return el("div", { class: "book-empty" },
+      el("p", { class: "error" }, data.message),
+      el("p", { class: "sub" }, "Restart Options101 once it is fixed."));
+  }
+  return el("div", { class: "book-empty" },
+    el("p", {}, "Connect your Bybit account to see the options you hold, valued after fees, with the price and implied volatility when you opened each one."),
+    el("ol", { class: "steps" },
+      el("li", {}, "On Bybit, open API management and create a system-generated key with ", el("strong", {}, "Read-only"), " permission."),
+      el("li", {}, "Put it in a file named ", el("code", {}, ".env"), " in the folder you start Options101 from:",
+        el("pre", {}, "BYBIT_API_KEY=your key\nBYBIT_API_SECRET=your secret")),
+      el("li", {}, "Restart Options101.")),
+    el("p", { class: "foot" }, "The secret stays on this computer: each request carries a signature made from it, not the secret. ",
+      "Options101 only reads, and it refuses a key that is allowed to trade."));
+}
+
+function keyLine(data) {
+  const fee = ` Value now is what closing at Bybit's marks would bring, less fees to close at ${data.fee_rate_pct}%.`;
+  if (data.source === "demo") {
+    return el("p", { class: "foot" }, "Sample positions. Start Options101 without --demo, with a read-only key, to see your own.", fee);
+  }
+  const k = data.key;
+  let expiry = " It does not expire.";
+  if (k.days_left != null) {
+    expiry = ` It expires on ${shortDate(new Date(k.expires))}, in ${dayLabel(Math.max(k.days_left, 0))}.`;
+  }
+  const soon = k.days_left != null && k.days_left < 14;
+  return el("p", { class: "foot" }, `Read from Bybit with read-only key ${k.fingerprint}.`,
+    el("span", { class: soon ? "expiring" : "" }, expiry, soon ? " Create a new one before then." : ""), fee);
+}
+
+function accountTotals(t, legs) {
+  const ref = Math.max(...legs.map((l) => Math.abs(l.paid)), 1);
+  const priced = legs.length - t.unpriced;
+  return el("p", { class: "book-total" },
+    `${priced} option${priced === 1 ? "" : "s"} held: you paid `, el("b", {}, `${money(t.paid, ref)} USDT`),
+    `, now worth `, el("b", {}, money(t.value, ref)), `, so `,
+    el("b", { class: t.pnl >= 0 ? "pos" : "neg" }, `${t.pnl >= 0 ? "up" : "down"} ${money(Math.abs(t.pnl), ref)}`),
+    ` after fees to open and close. Time decay ${t.theta <= 0 ? "costs" : "earns"} about ${money(Math.abs(t.theta), ref)} a day.`,
+    t.unpriced ? ` ${t.unpriced} could not be priced and ${t.unpriced === 1 ? "is" : "are"} left out of these totals.` : "");
+}
+
+function signedCell(n, ref, extra = "") {
+  return el("td", { class: `num ${n >= 0 ? "pos" : "neg"}` }, money(n, ref, true), extra ? el("small", {}, extra) : null);
+}
+
+function headRow(heads) {
+  // numbers are right-aligned; "#" marks a numeric column
+  return el("tr", {}, ...heads.map((h) => el("th", h.startsWith("#") ? { scope: "col", class: "num" } : { scope: "col" }, h.replace(/^#/, ""))));
+}
+
+function holdingsTable(groups) {
+  // the result comes first, so a phone shows it without scrolling the table
+  const heads = ["Option", "#Profit or loss", "#Value now", "#You paid", "Opened", "#IV then → now", "#Delta", "#Decay a day"];
+  const rows = [];
+  for (const g of groups) {
+    rows.push(groupRow(g, heads.length));
+    for (const leg of g.legs) rows.push(legRow(leg, g));
+  }
+  return el("table", { class: "holdings" }, el("thead", {}, headRow(heads)), el("tbody", {}, ...rows));
+}
+
+function groupRow(g, span) {
+  const when = g.expiry ? `${shortDate(new Date(g.expiry))}, ${dayLabel(g.days_to_expiry)} left` : "";
+  const view = g.view.ok
+    ? el("button", { type: "button", class: "toggle", onclick: () => viewHeld(g) }, isViewing(g) ? "Viewing" : "View in the what-if tools")
+    : el("small", {}, g.view.reason);
+  return el("tr", { class: `group${isViewing(g) ? " viewing" : ""}` },
+    el("th", { scope: "rowgroup", colspan: String(span) },
+      g.coin ? el("span", { class: "coin-tag" }, g.coin) : null, " ", el("span", { class: "group-when" }, when), " ", view));
+}
+
+function legRow(l, g) {
+  const ref = l.forward ?? Math.max(Math.abs(l.avg_price), 1);
+  const kind = l.type === "C" ? "call" : l.type === "P" ? "put" : "";
+  const what = el("td", { class: "what" },
+    `${l.side === "buy" ? "Bought" : "Sold"} ${num(l.size, l.size % 1 ? 2 : 0)} × ${l.strike != null ? price(l.strike, ref) : ""} ${kind}`,
+    el("small", {}, l.symbol));
+  const fees = l.entry_fees == null ? "fees not found" : `+ ${money(l.entry_fees, ref)} fees`;
+  const each = `${l.side === "sell" ? "received " : ""}${money(l.avg_price, ref)} each`;
+  const paid = el("td", { class: "num" }, money(l.paid, ref), el("small", {}, `${each}, ${fees}`));
+  const e = l.entry;
+  const opened = e
+    ? el("td", { class: "day" }, shortDate(new Date(e.opened)),
+      el("small", {}, e.underlying_price ? `${l.coin} at ${price(e.underlying_price, ref)}` : "", e.complete ? "" : " (history incomplete)"))
+    : el("td", { class: "day muted" }, "–", el("small", {}, l.entry_problem || "not in your trade history"));
+  if (!l.priced) {
+    return el("tr", { class: isViewing(g) ? "viewing" : "" }, what,
+      el("td", { colspan: "2", class: "unpriced" }, l.reason), paid, opened, el("td", { colspan: "3" }));
+  }
+  const iv = e?.iv ? `${(100 * e.iv).toFixed(1)}% → ${(100 * l.iv_now).toFixed(1)}%` : `${(100 * l.iv_now).toFixed(1)}% now`;
+  return el("tr", { class: isViewing(g) ? "viewing" : "" }, what,
+    signedCell(l.pnl, ref, `${l.pnl_pct != null ? pct(l.pnl_pct, 0) + ", " : ""}Bybit shows ${money(l.bybit_pnl, ref, true)} before fees`),
+    el("td", { class: "num" }, money(l.value, ref), el("small", {}, `mark ${money(l.mark, ref)}`)),
+    paid, opened,
+    el("td", { class: "num" }, iv),
+    el("td", { class: "num" }, num(l.delta, 2)),
+    el("td", { class: "num" }, money(l.theta, ref, true)));
+}
+
 /* ---------- wiring ---------- */
 
 for (const id of ["move", "days", "iv"]) {
@@ -1237,7 +1458,7 @@ $("fees-on").addEventListener("change", (ev) => {
 });
 $("fee-rate").addEventListener("change", (ev) => {
   const v = Number(ev.target.value);
-  if (v >= 0 && v <= 1) { state.feeRate = v; safeSet("feeRate", String(v)); analyze(); }
+  if (v >= 0 && v <= 1) { state.feeRate = v; safeSet("feeRate", String(v)); analyze(); loadAccount(); }
   else ev.target.value = String(state.feeRate);
 });
 for (const r of document.querySelectorAll('input[name="price_at"]')) {
@@ -1285,3 +1506,4 @@ updateLeverLabels();
 renderGamma();
 renderPosition();
 loadCoins();
+loadAccount();
