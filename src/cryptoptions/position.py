@@ -7,6 +7,8 @@ strangles and debit spreads, and rejects anything with a naked short leg.
 
 Each leg keeps its own implied volatility (so skew between strikes is kept);
 the what-if ``iv_change`` shifts every leg by the same number of vol points.
+Given the expiry's smile, a position also lets each leg's IV respond to the
+price under a ``VolRule``, and reads its chance of profit from the smile.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from .black76 import DAYS_PER_YEAR, OptionType, greeks, norm_cdf, price
+from .smile import Smile, VolRule
 from .symbols import year_fraction
 
 MIN_VOL = 0.01
@@ -96,6 +99,7 @@ class ScenarioPoint:
     gamma: float
     vega: float
     theta: float
+    ivs: list[float] = field(default_factory=list)   # each leg's IV in this scenario, decimal
 
 
 @dataclass
@@ -126,15 +130,43 @@ class PositionError(ValueError):
     pass
 
 
+def prob_of_profit(payoff, breakevens: list[float], above) -> float:
+    """Chance that ``payoff`` at expiry is positive, given its ``breakevens`` and ``above(x)``,
+    the chance the price ends above x (with ``above(0) == 1`` and ``above(inf) == 0``).
+
+    The payoff keeps one sign between neighbouring break-evens, so the chance is the sum of
+    the probabilities of the intervals where it is positive.
+    """
+    edges = [0.0, *sorted(breakevens), math.inf]
+    # Small wiggles in quoted IVs can make P(F_T > x) tick up between two edges; holding it
+    # to a running minimum keeps every interval's probability >= 0.
+    tails, lowest = [], 1.0
+    for x in edges:
+        lowest = min(lowest, above(x))
+        tails.append(lowest)
+    prob = 0.0
+    for (a, pa), (b, pb) in zip(zip(edges, tails), zip(edges[1:], tails[1:])):
+        mid = (a + b) / 2 if math.isfinite(b) else (a * 2 if a > 0 else 1.0)
+        if payoff(mid) > 0:
+            prob += pa - pb
+    return min(max(prob, 0.0), 1.0)
+
+
 class Position:
     def __init__(
         self, legs: list[Leg], fees: FeeSchedule | None = None, index: float | None = None,
-        entry_fees: float | None = None,
+        entry_fees: float | None = None, smile: Smile | None = None,
+        vol_rule: VolRule | str = VolRule.STRIKE,
     ):
         """``index`` is the underlying price used for the opening fees (the forward at entry).
 
         ``entry_fees`` replaces the opening fees worked out from ``fees`` with what was
         actually paid, for a position already held. It only counts while fees are on.
+
+        ``smile`` is the expiry's smile today. With it, the chance of profit is read from
+        the smile, and ``vol_rule`` says how each leg's IV responds when the price moves
+        away from the smile's forward. Without it, or with ``VolRule.STRIKE``, each leg
+        keeps its own IV at any price.
         """
         if not legs:
             raise PositionError("Add at least one option to build a position.")
@@ -148,6 +180,8 @@ class Position:
             raise ValueError("an index price is needed to work out fees")
         self.index = index or 0.0
         self._entry_fees_paid = entry_fees
+        self.smile = smile
+        self.vol_rule = VolRule(vol_rule)
         self._check_long_premium()
 
     # ---- basic quantities -------------------------------------------------
@@ -212,8 +246,13 @@ class Position:
 
     # ---- valuation --------------------------------------------------------
 
-    def _leg_vol(self, leg: Leg, iv_change: float) -> float:
-        return max(leg.iv + iv_change / 100.0, MIN_VOL)
+    def _leg_vol(self, leg: Leg, forward: float, iv_change: float) -> float:
+        vol = leg.iv
+        if self.smile is not None and self.vol_rule is not VolRule.STRIKE:
+            # The leg's own IV plus how far the smile says that strike's IV moves. At the
+            # smile's forward this adds nothing, so today's values are unchanged.
+            vol += self.smile.iv_after_move(leg.strike, forward, self.vol_rule) - self.smile.iv(leg.strike)
+        return max(vol + iv_change / 100.0, MIN_VOL)
 
     def _at_expiry(self, at: datetime) -> bool:
         return (self.expiry - at).total_seconds() <= 1.0
@@ -230,9 +269,11 @@ class Position:
     def evaluate(self, forward: float, at: datetime, iv_change: float = 0.0, now: datetime | None = None) -> ScenarioPoint:
         t = year_fraction(self.expiry, at)
         value = delta = gamma = vega = theta = 0.0
-        prices = []
+        prices, ivs = [], []
         for leg in self.legs:
-            g = greeks(forward, leg.strike, t, self._leg_vol(leg, iv_change), leg.option_type)
+            vol = self._leg_vol(leg, forward, iv_change)
+            ivs.append(vol)
+            g = greeks(forward, leg.strike, t, vol, leg.option_type)
             q = leg.signed_qty
             prices.append(g.price)
             value += q * g.price
@@ -246,14 +287,14 @@ class Position:
         return ScenarioPoint(
             forward=forward, days_elapsed=elapsed, iv_change=iv_change,
             value=value, pnl=pnl, fees=fees, pnl_pct_of_premium=100.0 * pnl / self.net_premium,
-            delta=delta, gamma=gamma, vega=vega, theta=theta,
+            delta=delta, gamma=gamma, vega=vega, theta=theta, ivs=ivs,
         )
 
     def pnl(self, forward: float, at: datetime, iv_change: float = 0.0) -> float:
         if self._at_expiry(at):
             return self.payoff_at_expiry(forward)
         t = year_fraction(self.expiry, at)
-        prices = [price(forward, l.strike, t, self._leg_vol(l, iv_change), l.option_type) for l in self.legs]
+        prices = [price(forward, l.strike, t, self._leg_vol(l, forward, iv_change), l.option_type) for l in self.legs]
         value = sum(l.signed_qty * p for l, p in zip(self.legs, prices))
         return value - self.net_premium - self._fees_at(forward, at, prices)
 
@@ -305,7 +346,11 @@ class Position:
         return max(-worst, 0.0)
 
     def prob_profit_at_expiry(self, forward: float, vol: float, t: float) -> float:
-        """Probability that the expiry payoff is positive, lognormal forward with zero drift."""
+        """Probability that the expiry payoff is positive, under the market's distribution.
+
+        With a smile, that distribution is the one the smile prices, skew included. Without
+        one, it is lognormal around ``forward`` with zero drift at the single ``vol``.
+        """
         if t <= 0:
             return 1.0 if self.payoff_at_expiry(forward) > 0 else 0.0
         sd = vol * math.sqrt(t)
@@ -313,15 +358,13 @@ class Position:
         def above(x: float) -> float:   # P(F_T > x)
             if x <= 0:
                 return 1.0
+            if not math.isfinite(x):
+                return 0.0
+            if self.smile is not None:
+                return self.smile.prob_above(x)
             return norm_cdf((math.log(forward / x) - 0.5 * sd * sd) / sd)
 
-        edges = [0.0, *self.breakevens(), math.inf]
-        prob = 0.0
-        for a, b in zip(edges, edges[1:]):
-            mid = (a + b) / 2 if math.isfinite(b) else (a * 2 if a > 0 else 1.0)
-            if self.payoff_at_expiry(mid) > 0:
-                prob += above(a) - (above(b) if math.isfinite(b) else 0.0)
-        return min(max(prob, 0.0), 1.0)
+        return prob_of_profit(self.payoff_at_expiry, self.breakevens(), above)
 
     def reference_vol(self) -> float:
         """Premium-weighted average IV of the bought legs: what the market charges you."""

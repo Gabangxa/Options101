@@ -31,6 +31,7 @@ from ..hedging import (
 )
 from ..market import BybitSource, Chain, DemoSource
 from ..position import FeeSchedule, Leg, Position, PositionError
+from ..smile import Smile, VolRule
 from ..symbols import parse_symbol, year_fraction
 
 STATIC = Path(__file__).parent / "static"
@@ -58,6 +59,8 @@ class AnalyzeIn(BaseModel):
     include_fees: bool = True
     fee_rate_pct: float = Field(0.03, ge=0, le=1)   # trading fee rate, percent of the index price
     entry_fees: float | None = Field(None, ge=0, le=1e9)   # what was paid to open a position already held
+    # how each leg's IV responds when the what-if price moves; see cryptoptions.smile
+    vol_rule: VolRule = VolRule.SKEW
 
 
 class HedgeSimIn(BaseModel):
@@ -76,7 +79,7 @@ class HedgeSimIn(BaseModel):
 
 def position_from_legs(
     chain: Chain, legs: list[LegIn], price_at: str, fee_rate: float | None = None,
-    entry_fees: float | None = None,
+    entry_fees: float | None = None, vol_rule: VolRule | None = None,
 ) -> tuple[Position, float, list[dict]]:
     """The position the legs describe, entered at today's prices, with its forward and each leg's details.
 
@@ -84,9 +87,12 @@ def position_from_legs(
     ``fee_rate`` is Bybit's option trading fee rate as a decimal; None leaves option fees out.
     A leg with an ``entry_price`` is entered at that price, and ``entry_fees`` replaces the
     worked-out opening fees: both describe a position already held.
+    ``vol_rule`` gives the position its expiry's smile, for the chance of profit and for how
+    IV responds to the price; None leaves each leg at its own IV, as the hedge simulator needs.
     """
     built: list[Leg] = []
     forward = None
+    smile = None
     details = []
     for item in legs:
         try:
@@ -119,6 +125,8 @@ def position_from_legs(
         built.append(Leg(parsed.option_type, parsed.strike, parsed.expiry, item.quantity,
                          side, entry, quote.mark_iv, item.symbol))
         forward = expiry.forward
+        if vol_rule is not None and smile is None:
+            smile = Smile.from_expiry(expiry, chain.as_of)
         details.append({
             "symbol": item.symbol, "side": item.side, "quantity": item.quantity,
             "strike": parsed.strike, "type": parsed.option_type.value,
@@ -127,7 +135,8 @@ def position_from_legs(
         })
     fees = FeeSchedule.bybit(chain.coin, built[0].expiry, fee_rate) if fee_rate is not None and built else None
     try:
-        position = Position(built, fees, index=forward, entry_fees=entry_fees)
+        position = Position(built, fees, index=forward, entry_fees=entry_fees,
+                            smile=smile, vol_rule=vol_rule or VolRule.STRIKE)
     except PositionError as exc:
         raise HTTPException(422, str(exc)) from exc
     return position, forward, details
@@ -224,7 +233,9 @@ def create_app(
     def analyze(body: AnalyzeIn):
         chain = load_chain(body.coin)
         fee_rate = body.fee_rate_pct / 100 if body.include_fees else None
-        position, forward, details = position_from_legs(chain, body.legs, body.price_at, fee_rate, body.entry_fees)
+        position, forward, details = position_from_legs(
+            chain, body.legs, body.price_at, fee_rate, body.entry_fees, body.vol_rule,
+        )
         fees = position.fees if position.fees_on else None
 
         result = position.analyze(
@@ -241,6 +252,8 @@ def create_app(
             "expiry": position.expiry.astimezone(timezone.utc).isoformat(),
             "as_of": chain.as_of.isoformat(),
             "reference_iv": position.reference_vol(),
+            "vol_rule": position.vol_rule.value,
+            "smile_used": position.smile is not None,
             "source": chain.source,
             "gamma_trading": {
                 "long_gamma": move is not None,

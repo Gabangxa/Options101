@@ -68,6 +68,36 @@ def test_unknown_symbol_and_coin():
     assert client.get("/api/chain/NOPE").status_code == 404
 
 
+def put_below(coin="BTC"):
+    exp, _ = pick(coin)
+    row = max((r for r in exp.rows if r.strike < exp.forward * 0.97), key=lambda r: r.strike)
+    return exp, row.put.symbol
+
+
+def test_analyze_lets_iv_follow_the_skew_by_default():
+    _, symbol = put_below()
+    body = {"coin": "BTC", "legs": [{"symbol": symbol, "side": "buy", "quantity": 1}],
+            "move_pct": -8, "days_elapsed": 2}
+    skew = client.post("/api/analyze", json=body).json()
+    strike = client.post("/api/analyze", json={**body, "vol_rule": "strike"}).json()
+    assert skew["vol_rule"] == "skew" and strike["vol_rule"] == "strike"
+    assert skew["smile_used"] and strike["smile_used"]
+    # today is the same under every rule; the what-if is not
+    # (the demo price drifts slowly, so two requests can see slightly different prices)
+    assert skew["now"]["pnl"] == pytest.approx(strike["now"]["pnl"], rel=1e-3)
+    assert skew["prob_profit_at_expiry"] == pytest.approx(strike["prob_profit_at_expiry"], rel=1e-3)
+    # the demo smile has puts dearer than calls, so a fall lifts the put's IV
+    assert skew["scenario"]["ivs"][0] > strike["scenario"]["ivs"][0] == pytest.approx(skew["legs"][0]["mark_iv"])
+    assert skew["scenario"]["pnl"] > strike["scenario"]["pnl"]
+
+
+def test_analyze_rejects_an_unknown_vol_rule():
+    _, symbol = put_below()
+    r = client.post("/api/analyze", json={"coin": "BTC", "vol_rule": "sticky",
+                                          "legs": [{"symbol": symbol, "side": "buy", "quantity": 1}]})
+    assert r.status_code == 422
+
+
 def test_analyze_gamma_trading_for_a_bought_call():
     _, above = pick()
     a = client.post("/api/analyze", json={"coin": "BTC", "legs": [
