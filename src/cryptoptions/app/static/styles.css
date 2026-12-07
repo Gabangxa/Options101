@@ -225,6 +225,35 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
 .reset, .toggle { border: 1px solid var(--rule); background: var(--panel); border-radius: 6px; padding: 0.3rem 0.8rem; cursor: pointer; font-size: 0.85rem; }
 .reset:hover, .toggle:hover { border-color: var(--accent); }
 .reset { grid-column: 1 / -1; justify-self: start; }
+.vol-rule { grid-column: 1 / -1; display: grid; gap: 0.35rem; }
+.vol-rule .field legend { font-weight: 600; font-size: 0.9rem; color: var(--ink); }
+/* three choices: on a phone they wrap rather than widen the sheet */
+.vol-rule .seg { flex-wrap: wrap; width: fit-content; max-width: 100%; }
+
+/* trade finder */
+.finder { display: grid; gap: 0.9rem; margin-top: 1rem; min-width: 0; }
+.finder-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem 1rem; }
+.finder-form .field input[type=number] { width: 8rem; }
+.finder-quick { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.finder-quick:empty { display: none; }
+.finder-quick button { border: 1px solid var(--rule); background: var(--panel); border-radius: 999px; padding: 0.15rem 0.7rem; cursor: pointer; font-size: 0.82rem; color: var(--muted); }
+.finder-quick button:hover { border-color: var(--accent); color: var(--accent); }
+.finder details { font-size: 0.82rem; color: var(--muted); }
+.finder summary { cursor: pointer; width: fit-content; }
+.finder details p { margin-top: 0.35rem; max-width: 72ch; }
+.finder-out, .finder-result { display: grid; gap: 0.75rem; min-width: 0; }
+.finder-result.dim { opacity: 0.55; }
+.finder-result > p { max-width: 72ch; }
+.ideas { display: grid; gap: 0.6rem; }
+.idea { border: 1px solid var(--rule); border-radius: 8px; padding: 0.75rem 0.9rem; display: grid; gap: 0.6rem; min-width: 0; }
+.idea:first-child { border-color: var(--accent); }
+.idea-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem 1rem; flex-wrap: wrap; }
+.idea-kind { font-size: 0.72rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.idea-title { font-weight: 650; display: block; }
+.idea-stats { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(7.25rem, 1fr)); gap: 0.5rem 1rem; }
+.idea-stats dt { color: var(--muted); font-size: 0.76rem; }
+.idea-stats dd { margin: 0; font-weight: 600; }
+.idea-stats dd small { display: block; font-weight: 400; color: var(--muted); font-size: 0.76rem; }
 
 /* charts */
 .legend { display: flex; align-items: center; gap: 0.4rem 0.9rem; flex-wrap: wrap; }
@@ -367,6 +396,9 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
   /* the group's header spans the scrolling table, so its button goes under the date, in view */
   .holdings tr.group .toggle, .holdings tr.group small { display: block; width: fit-content; margin: 0.4rem 0 0; }
   .leg { grid-template-columns: 1fr auto; }
+  /* the three choices stack rather than wrap unevenly */
+  .vol-rule .seg { display: grid; }
+  .vol-rule .seg label + label { border-left: 0; border-top: 1px solid var(--rule); }
   .sens .row { grid-template-columns: 1fr auto; }
   .sens .track { grid-column: 1 / -1; grid-row: 2; }
   .desk { grid-template-columns: minmax(0, 1fr); }

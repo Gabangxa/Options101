@@ -71,6 +71,36 @@
         <dl id="facts" class="facts" hidden></dl>
       </div>
 
+      <div class="sheet" id="finder-sheet" hidden>
+        <div class="sheet-head">
+          <h2 id="finder-title">Find a trade for your view</h2>
+          <button type="button" class="toggle" id="finder-toggle" aria-expanded="true" aria-controls="finder-body">Hide</button>
+        </div>
+        <p class="sub intro">Say where you think the price will be on an expiry date, and see which trades pay best if you are right.</p>
+        <div class="finder" id="finder-body">
+          <form class="finder-form" id="finder-form" novalidate>
+            <label class="field">On
+              <select id="finder-expiry"></select>
+            </label>
+            <label class="field">the price will be between
+              <input type="number" id="finder-low" min="0" step="any" inputmode="decimal">
+            </label>
+            <label class="field">and
+              <input type="number" id="finder-high" min="0" step="any" inputmode="decimal">
+            </label>
+            <button type="submit" class="run" id="finder-run">Find trades</button>
+          </form>
+          <div class="finder-quick" id="finder-quick" aria-label="Fill in a range"></div>
+          <p class="sr-only" id="finder-status" aria-live="polite"></p>
+          <div class="finder-out" id="finder-out"></div>
+          <details><summary>How this works</summary>
+            <p>Your range is read as 80% likely: most of the time the price lands inside it, and sometimes outside. A narrow range says you are sure, a wide one that you are not.</p>
+            <p>Every single call and put, call and put spread, straddle and strangle on that date is priced as you would buy it, with Bybit's fees, and scored by its average profit at expiry if your view is right, per dollar it could lose. The best of each kind is shown.</p>
+            <p>The market's chance comes from its volatility skew. When your chance of profit is much higher than the market's, you are betting that the market is wrong, which is the only way any trade here can pay on average.</p>
+          </details>
+        </div>
+      </div>
+
       <div class="sheet" id="whatif-sheet" hidden>
         <h2>What if</h2>
         <p class="readout" id="readout"></p>
@@ -93,7 +123,23 @@
             <label for="iv">Volatility change <output id="iv-out"></output></label>
             <input type="range" id="iv" min="-40" max="60" step="1" value="0">
             <details><summary>What this means</summary>
-              <p>How much movement the market expects. When it rises, every option you hold is worth more, and when it falls they are worth less, even with no price change. It often drops sharply after a big event, which is called an IV crush. This lever is held at zero unless you move it.</p>
+              <p>How much movement the market expects. When it rises, every option you hold is worth more, and when it falls they are worth less, even with no price change. It often drops sharply after a big event, which is called an IV crush. This lever adds to or takes away from whatever the rule below does.</p>
+            </details>
+          </div>
+          <div class="lever vol-rule">
+            <fieldset class="field">
+              <legend>When the price moves, implied volatility</legend>
+              <div class="seg">
+                <label><input type="radio" name="vol_rule" value="skew" checked> Follows the skew</label>
+                <label><input type="radio" name="vol_rule" value="strike"> Stays at each strike</label>
+                <label><input type="radio" name="vol_rule" value="moneyness"> Moves with the price</label>
+              </div>
+            </fieldset>
+            <details><summary>What this means</summary>
+              <p>Options at different strikes trade at different implied volatilities, which is called the skew. When the price moves, the volatility of the options you hold moves too, and nobody knows exactly how. These are three common rules of thumb. None of them changes today's values.</p>
+              <p><b>Follows the skew</b>: each strike's volatility moves along today's skew. When puts cost more than calls, a fall lifts volatility; when calls cost more, a rise does. The direction comes from today's market.</p>
+              <p><b>Stays at each strike</b>: every option keeps today's volatility whatever the price does.</p>
+              <p><b>Moves with the price</b>: the skew slides along with the price, so an option the same distance from the price keeps the volatility it has today.</p>
             </details>
           </div>
           <button type="button" class="reset" id="reset">Reset to today</button>

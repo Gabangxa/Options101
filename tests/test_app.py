@@ -13,6 +13,7 @@ from cryptoptions import delta, price, year_fraction  # noqa: E402
 from cryptoptions.app.server import create_app  # noqa: E402
 from cryptoptions.hedging import PATHS  # noqa: E402
 from cryptoptions.market import BybitSource, DemoSource  # noqa: E402
+from cryptoptions.smile import Smile  # noqa: E402
 
 client = TestClient(create_app(demo=True))
 
@@ -86,9 +87,13 @@ def test_analyze_lets_iv_follow_the_skew_by_default():
     # (the demo price drifts slowly, so two requests can see slightly different prices)
     assert skew["now"]["pnl"] == pytest.approx(strike["now"]["pnl"], rel=1e-3)
     assert skew["prob_profit_at_expiry"] == pytest.approx(strike["prob_profit_at_expiry"], rel=1e-3)
-    # the demo smile has puts dearer than calls, so a fall lifts the put's IV
-    assert skew["scenario"]["ivs"][0] > strike["scenario"]["ivs"][0] == pytest.approx(skew["legs"][0]["mark_iv"])
-    assert skew["scenario"]["pnl"] > strike["scenario"]["pnl"]
+    # under "strike" the put keeps its IV; under "skew" it moves as the expiry's smile says
+    leg = skew["legs"][0]
+    assert strike["scenario"]["ivs"][0] == pytest.approx(leg["mark_iv"])
+    exp, _ = pick()
+    smile = Smile.from_expiry(exp, DemoSource().chain("BTC").as_of)
+    expected = leg["mark_iv"] + smile.iv_after_move(leg["strike"], skew["scenario"]["forward"], "skew") - smile.iv(leg["strike"])
+    assert skew["scenario"]["ivs"][0] == pytest.approx(expected, abs=1e-4)
 
 
 def test_analyze_rejects_an_unknown_vol_rule():

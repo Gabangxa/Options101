@@ -17,6 +17,10 @@ const state = {
   hedge: { result: null, key: null, error: null, running: false },
   held: null,            // the Bybit position in the builder: {coin, code, expiry, entry_fees}
   account: { data: null, error: null },   // your Bybit positions, from /api/account
+  // how each option's IV responds when the what-if price moves: skew, strike or moneyness
+  volRule: ["skew", "strike", "moneyness"].includes(safeGet("volRule")) ? safeGet("volRule") : "skew",
+  // the trade finder: its last answer, and the request it answered (JSON), as for the hedge simulator
+  finder: { open: true, expiry: null, result: null, key: null, error: null, running: false },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -141,6 +145,7 @@ function switchCoin(coin) {
   state.expiry = null;
   state.analysis = null;
   forgetHedgeRun();
+  forgetFinder();
   safeSet("coin", coin);
   for (const b of $("coins").children) b.setAttribute("aria-pressed", String(b.dataset.coin === coin));
   resetLevers();
@@ -170,6 +175,7 @@ async function loadChain() {
       ? state.legExpiry : defaultExpiry(chain);
     renderExpiries();
     renderChain();
+    renderFinder();
     if (state.legs.length) analyze(); else renderPosition();
   } catch (e) {
     setFeed("down", e.message);
@@ -196,7 +202,7 @@ function renderExpiries() {
     return el("button", {
       type: "button", role: "tab", "aria-selected": String(e.code === state.expiry),
       disabled: locked, title: locked ? "Your position uses another expiry. Clear it to switch." : null,
-      onclick: () => { state.expiry = e.code; state.scrolledFor = null; renderExpiries(); renderChain(); if (!state.legs.length) renderPosition(); },
+      onclick: () => { state.expiry = e.code; state.scrolledFor = null; renderExpiries(); renderChain(); renderFinder(); if (!state.legs.length) renderPosition(); },
     }, d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }), el("small", {}, dayLabel(e.days)));
   }));
 }
@@ -277,7 +283,7 @@ function revealWork() {
 function removeLeg(symbol) {
   legsChanged();
   state.legs = state.legs.filter((l) => l.symbol !== symbol);
-  if (!state.legs.length) { state.legExpiry = null; state.analysis = null; resetLevers(); }
+  if (!state.legs.length) { state.legExpiry = null; state.analysis = null; state.finder.open = true; resetLevers(); renderFinder(); }
   renderExpiries();
   renderChain();
   renderPosition();
@@ -423,6 +429,7 @@ async function runAnalyze() {
     const result = await api("/api/analyze", {
       coin: state.coin, legs: state.legs, price_at: state.priceAt,
       include_fees: state.feesOn, fee_rate_pct: state.feeRate, entry_fees: state.held?.entry_fees ?? null,
+      vol_rule: state.volRule,
       move_pct: Number($("move").value), days_elapsed: Number($("days").value), iv_change: Number($("iv").value),
     });
     if (seq !== analyzeSeq) return;
@@ -459,7 +466,8 @@ function updateLeverLabels() {
   const days = Number($("days").value);
   $("days-out").textContent = days === 0 ? "today" : dayLabel(days);
   const iv = Number($("iv").value);
-  $("iv-out").textContent = iv === 0 ? "unchanged" : `${iv > 0 ? "+" : ""}${iv} points`;
+  // a number even at zero: the price rule can still move IV, and the readout says by how much
+  $("iv-out").textContent = `${iv > 0 ? "+" : ""}${iv} points`;
 }
 
 function resetLevers() {
@@ -483,7 +491,9 @@ function renderFacts(a) {
     ["Most you can gain", a.max_gain == null ? "No limit" : `${money(a.max_gain, ref)} USDT`,
       a.max_gain == null ? "grows as the price keeps rising" : fees ? "capped by the option you sold, after fees" : "capped by the option you sold"],
     ["Break-even at expiry", be || "none", fees ? "price needed at expiry to get your money back, after fees" : "price needed at expiry to get your money back"],
-    ["Chance of profit at expiry", `${(a.prob_profit_at_expiry * 100).toFixed(0)}%`, `as priced by the market, at ${(a.reference_iv * 100).toFixed(0)}% implied volatility`],
+    ["Chance of profit at expiry", `${(a.prob_profit_at_expiry * 100).toFixed(0)}%`,
+      a.smile_used ? "as the market prices it, read from its volatility skew"
+        : `as priced by the market, at ${(a.reference_iv * 100).toFixed(0)}% implied volatility`],
   ];
   if (fees) items.push(["Trading fees", `${money(a.entry_fees, ref)} USDT`,
     `to open, at ${a.fee_rate_pct}%. About ${money(a.exit_fees_now, ref)} more to close before expiry.${settlement}`]);
@@ -500,8 +510,7 @@ function renderReadout(a) {
   const when = new Date(new Date(a.as_of).getTime() + s.days_elapsed * 86400000);
   const atExpiry = Math.abs(s.days_elapsed - a.days_to_expiry) < 1e-6;
   const whenText = s.days_elapsed === 0 ? "today" : atExpiry ? `at expiry (${dateLabel(when)})` : `on ${dateLabel(when)}, ${dayLabel(s.days_elapsed)} from now`;
-  const ivText = s.iv_change === 0 ? "implied volatility is unchanged"
-    : `implied volatility is ${Math.abs(s.iv_change)} points ${s.iv_change > 0 ? "higher" : "lower"}`;
+  const ivText = scenarioIvText(a);
   const gain = s.pnl >= 0;
   $("readout").replaceChildren(
     `If ${state.coin} is at `, el("b", {}, price(s.forward, ref)), ` (${pct(100 * (s.forward / a.forward - 1))}) ${whenText}`,
@@ -510,6 +519,23 @@ function renderReadout(a) {
     el("b", { class: gain ? "pos" : "neg" }, `${gain ? "gain" : "loss"} of ${money(Math.abs(s.pnl), ref)}`),
     a.fees_included ? " after fees" : "",
     ` (${pct(s.pnl_pct_of_premium, 0)} of what you paid).`);
+}
+
+function scenarioIvText(a) {
+  // what the volatility lever and the price rule do together, as the IVs the scenario prices each option at
+  const today = a.legs.map((l) => l.mark_iv);
+  const then = a.scenario.ivs?.length === today.length ? a.scenario.ivs : null;
+  if (!then) {
+    const c = a.scenario.iv_change;
+    return c === 0 ? "implied volatility is unchanged" : `implied volatility is ${Math.abs(c)} points ${c > 0 ? "higher" : "lower"}`;
+  }
+  if (then.every((v, i) => Math.abs(v - today[i]) < 0.0005)) return "implied volatility is unchanged";
+  const list = (vs) => vs.map((v) => `${(100 * v).toFixed(1)}%`).join(" and ");
+  if (today.length === 1) {
+    const d = 100 * (then[0] - today[0]);
+    return `implied volatility is ${list(then)} (${d > 0 ? "+" : ""}${d.toFixed(1)} points)`;
+  }
+  return `implied volatility is ${list(then)} (today ${list(today)})`;
 }
 
 /* ---------- charts ---------- */
@@ -1253,12 +1279,14 @@ function stopViewing() {
   state.legs = [];
   state.legExpiry = null;
   state.analysis = null;
+  state.finder.open = true;
   forgetHedgeRun();
   resetLevers();
   renderExpiries();
   renderChain();
   renderPosition();
   renderAccount();
+  renderFinder();
 }
 
 function isViewing(g) {
@@ -1441,6 +1469,224 @@ function legRow(l, g) {
     el("td", { class: "num" }, money(l.theta, ref, true)));
 }
 
+/* ---------- trade finder ---------- */
+
+let finderSeq = 0;
+const IDEA_KINDS = {
+  call: ["Call", "calls"], put: ["Put", "puts"], call_spread: ["Call spread", "call spreads"],
+  put_spread: ["Put spread", "put spreads"], straddle: ["Straddle", "straddles"], strangle: ["Strangle", "strangles"],
+};
+
+function forgetFinder() {
+  // an answer still on its way, or on screen, is for the old coin, and so are the prices typed in
+  finderSeq++;
+  state.finder = { ...state.finder, expiry: null, result: null, key: null, error: null, running: false };
+  $("finder-low").value = "";
+  $("finder-high").value = "";
+  $("finder-status").textContent = "";
+}
+
+function finderExpiry() {
+  // the finder's own date follows the chain's tab until it is chosen here
+  const codes = state.chain?.expiries.map((e) => e.code) || [];
+  return codes.includes(state.finder.expiry) ? state.finder.expiry : state.expiry;
+}
+
+function finderNumber(id) {
+  const text = $(id).value.trim();
+  return text === "" ? NaN : Number(text);
+}
+
+function finderRequest() {
+  return {
+    coin: state.coin, expiry: finderExpiry(), low: finderNumber("finder-low"), high: finderNumber("finder-high"),
+    price_at: state.priceAt, include_fees: state.feesOn, fee_rate_pct: state.feeRate,
+  };
+}
+
+function finderProblem(body) {
+  if (!(body.low > 0) || !(body.high > 0)) return "Enter a low and a high price, both above zero.";
+  if (body.low > body.high) return "The low end of your range is above the high end.";
+  return null;
+}
+
+async function runFinder() {
+  if (state.finder.running || !state.chain) return;
+  const body = finderRequest();
+  const problem = finderProblem(body);
+  if (problem) { state.finder.error = { message: problem, retry: false }; renderFinder(); return; }
+  const key = JSON.stringify(body);
+  const seq = ++finderSeq;
+  state.finder = { ...state.finder, running: true, error: null };
+  $("finder-status").textContent = "Finding trades…";
+  renderFinder();
+  try {
+    const result = await api("/api/find-trades", body);
+    if (seq !== finderSeq) return;
+    state.finder = { ...state.finder, result, key, running: false };
+    const good = result.ideas.filter((i) => i.expected_pnl > 0).length;
+    $("finder-status").textContent = good ? `Found ${good} trade${good === 1 ? "" : "s"} that fit your view.` : "No trade fits your view.";
+  } catch (e) {
+    if (seq !== finderSeq) return;
+    // the page is served fresh from disk, so it can be newer than a server started earlier
+    const old = e.message === "Not Found";
+    const message = old ? "Restart Options101 to use the trade finder: the server running now is older than this page." : e.message;
+    state.finder = { ...state.finder, running: false, error: { message, retry: !old } };
+    $("finder-status").textContent = `The search did not run: ${message}`;
+  }
+  renderFinder();
+}
+
+function roundPrice(x, ref) {
+  // to a step of about a hundredth of the price, so a filled-in range reads like one a person would type
+  const step = 10 ** Math.floor(Math.log10(ref) - 2);
+  return Math.round(x / step) * step;
+}
+
+function quickRanges(fwd) {
+  return [
+    ["Rises 5 to 15%", 1.05, 1.15], ["Falls 5 to 15%", 0.85, 0.95], ["Stays within 3%", 0.97, 1.03],
+  ].map(([label, lo, hi]) => el("button", {
+    type: "button",
+    onclick: () => {
+      $("finder-low").value = String(roundPrice(fwd * lo, fwd));
+      $("finder-high").value = String(roundPrice(fwd * hi, fwd));
+      state.finder.error = null;
+      runFinder();
+    },
+  }, label));
+}
+
+function renderFinder() {
+  // a fault here stays in the finder: the chain and the position keep working
+  try {
+    drawFinder();
+  } catch (e) {
+    console.error(e);
+    $("finder-out").replaceChildren(el("p", { class: "error" }, `The trade finder could not be shown: ${e.message}`));
+  }
+}
+
+function drawFinder() {
+  const sheet = $("finder-sheet");
+  sheet.hidden = !state.chain?.expiries.length;
+  if (sheet.hidden) return;
+  const f = state.finder;
+  const toggle = $("finder-toggle");
+  toggle.setAttribute("aria-expanded", String(f.open));
+  toggle.textContent = f.open ? "Hide" : "Show";
+  $("finder-body").hidden = !f.open;
+  if (!f.open) return;
+
+  const code = finderExpiry();
+  const select = $("finder-expiry");
+  // redrawn only when the dates change, so an open dropdown is not replaced every refresh
+  const codes = state.chain.expiries.map((e) => e.code).join();
+  if (select.dataset.codes !== codes) {
+    select.replaceChildren(...state.chain.expiries.map((e) => el("option", { value: e.code },
+      `${new Date(e.expiry).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} (${dayLabel(e.days)})`)));
+    select.dataset.codes = codes;
+  }
+  select.value = code;
+
+  const exp = state.chain.expiries.find((e) => e.code === code);
+  const ref = exp?.forward ?? 1;
+  for (const id of ["finder-low", "finder-high"]) {
+    $(id).placeholder = exp ? price(roundPrice(exp.forward, ref), ref) : "";
+  }
+  $("finder-quick").replaceChildren(...(exp ? quickRanges(exp.forward) : []));
+  const run = $("finder-run");
+  run.disabled = f.running;
+  run.textContent = f.running ? "Finding…" : "Find trades";
+  $("finder-out").replaceChildren(...finderView());
+}
+
+function finderView() {
+  const f = state.finder;
+  const out = [];
+  if (f.error) {
+    out.push(el("p", { class: "error" }, f.error.retry ? `The search did not run: ${f.error.message} ` : f.error.message,
+      f.error.retry ? el("button", { type: "button", class: "retry", onclick: () => runFinder() }, "Try again") : null));
+  }
+  const r = f.result;
+  if (!r) return out;
+  // the result stays for comparison, but never passes for the answer to inputs it was not run with
+  const stale = f.key !== JSON.stringify(finderRequest());
+  if (stale) out.push(el("p", { class: "stale-note" }, "Your range, date or pricing changed. Press Find trades to update."));
+  out.push(el("div", { class: `finder-result${stale || f.running ? " dim" : ""}` }, ...finderResult(r)));
+  return out;
+}
+
+function finderResult(r) {
+  const ref = r.forward;
+  const when = new Date(r.expiry).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const share = (p) => `${Math.round(100 * p)}%`;
+  const parts = [];
+  const summary = [
+    `You give 80% to ${r.coin} ending between `, el("b", {}, price(r.low, ref)), " and ", el("b", {}, price(r.high, ref)),
+    ` on ${when}.`];
+  if (r.market_chance_in_range != null) {
+    summary.push(" The market gives that range ", el("b", {}, share(r.market_chance_in_range)),
+      `, and its own 80% range is ${price(r.market_range[0], ref)} to ${price(r.market_range[1], ref)}.`);
+  }
+  parts.push(el("p", { class: "readout" }, ...summary));
+
+  const fits = r.ideas.filter((i) => i.expected_pnl > 0);
+  const misses = r.ideas.filter((i) => i.expected_pnl <= 0);
+  if (!fits.length) {
+    parts.push(el("p", {}, "Nothing here makes money on average even if you are right, once the bid to ask spread",
+      r.fees_included ? " and fees are" : " is", " paid. Your range may be too close to what the market already expects."));
+  } else {
+    parts.push(el("div", { class: "ideas" }, ...fits.map((idea) => ideaCard(idea, r))));
+  }
+  if (misses.length && fits.length) {
+    parts.push(el("p", { class: "sub" }, "Lose money on average even if you are right: ",
+      misses.map((i) => IDEA_KINDS[i.kind][1]).join(", "), "."));
+  }
+  parts.push(el("p", { class: "foot" },
+    "Ranked by average profit at expiry if your range is right, per dollar you could lose. One contract of each; set the quantity in the builder. ",
+    r.price_at === "mark" ? "Priced at the mark" : "Priced at the ask to buy and the bid to sell",
+    r.fees_included ? ", after Bybit's fees." : ", without fees."));
+  return parts;
+}
+
+function ideaCard(idea, r) {
+  const ref = r.forward;
+  const share = (p) => `${Math.round(100 * p)}%`;
+  const be = idea.breakevens.map((b) => price(b, ref)).join(" or ") || "none";
+  return el("div", { class: "idea" },
+    el("div", { class: "idea-head" },
+      el("div", {}, el("span", { class: "idea-kind" }, IDEA_KINDS[idea.kind][0]), el("span", { class: "idea-title" }, idea.title)),
+      el("button", { type: "button", class: "toggle", onclick: () => loadIdea(idea, r) }, "Load into the builder")),
+    el("dl", { class: "idea-stats" },
+      el("div", {}, el("dt", {}, "Most you can lose"), el("dd", {}, money(idea.max_loss, ref),
+        el("small", {}, r.fees_included ? `premium ${money(idea.net_premium, ref)} plus fees` : "the premium"))),
+      el("div", {}, el("dt", {}, "Average profit if you are right"), el("dd", { class: "pos" }, money(idea.expected_pnl, ref, true),
+        el("small", {}, `${pct(100 * idea.expected_return, 0)} of what you can lose`))),
+      el("div", {}, el("dt", {}, "Chance of profit"), el("dd", {}, `${share(idea.chance_view)} on your view`,
+        el("small", {}, idea.chance_market == null ? "" : `${share(idea.chance_market)} as the market prices it`))),
+      el("div", {}, el("dt", {}, "Break-even at expiry"), el("dd", {}, be)),
+      el("div", {}, el("dt", {}, "Most you can gain"), el("dd", {}, idea.max_gain == null ? "No limit" : money(idea.max_gain, ref)))));
+}
+
+function loadIdea(idea, r) {
+  if (r.coin !== state.coin) return;
+  if (state.legs.length && !confirm("This replaces the position you are building. Continue?")) return;
+  hideError();
+  legsChanged();
+  state.legs = idea.legs.map((l) => ({ symbol: l.symbol, side: l.side, quantity: l.quantity }));
+  state.expiry = state.legExpiry = r.expiry_code;
+  state.scrolledFor = null;
+  state.finder.open = false;    // the idea is now the position above; the finder steps out of the way
+  forgetHedgeRun();
+  resetLevers();
+  renderExpiries();
+  renderChain();
+  renderPosition();
+  renderFinder();
+  analyze({ reveal: true });
+}
+
 /* ---------- wiring ---------- */
 
 for (const id of ["move", "days", "iv"]) {
@@ -1455,15 +1701,29 @@ $("fees-on").addEventListener("change", (ev) => {
   $("fee-rate").disabled = !state.feesOn;
   safeSet("feesOn", String(state.feesOn));
   analyze();
+  renderFinder();
 });
 $("fee-rate").addEventListener("change", (ev) => {
   const v = Number(ev.target.value);
-  if (v >= 0 && v <= 1) { state.feeRate = v; safeSet("feeRate", String(v)); analyze(); loadAccount(); }
+  if (v >= 0 && v <= 1) { state.feeRate = v; safeSet("feeRate", String(v)); analyze(); loadAccount(); renderFinder(); }
   else ev.target.value = String(state.feeRate);
 });
 for (const r of document.querySelectorAll('input[name="price_at"]')) {
-  r.addEventListener("change", () => { state.priceAt = r.value; analyze(); });
+  r.addEventListener("change", () => { state.priceAt = r.value; analyze(); renderFinder(); });
 }
+for (const r of document.querySelectorAll('input[name="vol_rule"]')) {
+  r.checked = r.value === state.volRule;
+  r.addEventListener("change", () => { state.volRule = r.value; safeSet("volRule", r.value); analyze(); });
+}
+$("finder-toggle").addEventListener("click", () => { state.finder.open = !state.finder.open; renderFinder(); });
+$("finder-form").addEventListener("submit", (ev) => { ev.preventDefault(); runFinder(); });
+$("finder-expiry").addEventListener("change", (ev) => { state.finder.expiry = ev.target.value; renderFinder(); });
+// every input can make a result out of date, so each change re-renders the block
+$("finder-form").addEventListener("input", (ev) => {
+  if (ev.target.id === "finder-expiry") return;     // handled by its change event
+  if (state.finder.error && !state.finder.error.retry) state.finder.error = null;
+  renderFinder();
+});
 $("gamma-toggle").addEventListener("click", () => {
   state.gammaOn = !state.gammaOn;
   safeSet("gamma", state.gammaOn ? "on" : "off");

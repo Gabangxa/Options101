@@ -28,11 +28,37 @@ Next time, only `cd Options101`, `source .venv/bin/activate` and `options101` ar
 
 1. Choose an asset at the top and an expiry date on the left.
 2. Click an **ask** price to buy that option. Click a **bid** to sell one, which is only allowed as part of a spread where a bought option covers it.
-3. Your position shows what you pay, the most you can lose and gain, the break-even price, the market's implied chance of profit, and what crossing the bid to ask spread costs you.
-4. Move the **What if** levers (price change, days from now, volatility change), or click any cell in the price-by-day heatmap, and the sentence at the top explains the result in plain words.
+3. Your position shows what you pay, the most you can lose and gain, the break-even price, the market's chance of profit (read from its volatility skew), and what crossing the bid to ask spread costs you.
+4. Move the **What if** levers (price change, days from now, volatility change), or click any cell in the price-by-day heatmap, and the sentence at the top explains the result in plain words, including the implied volatility each option is priced at.
 5. **What matters most this week** ranks which assumption your result depends on most.
 
+Not sure which trade to pick? **Find a trade for your view**, under your position, does it the other way round: you say where you think the price will be, and it shows the trades that pay best if you are right.
+
 Prices refresh every 15 seconds. By default, buys are priced at the ask and sells at the bid, which is what you would actually trade at. Switch to "Price at mark" to see mid-market values.
+
+### The volatility skew
+
+Options at different strikes trade at different implied volatilities: the skew. The app joins each expiry's mark IVs into a smooth curve and uses it in two places.
+
+- **Chance of profit** is the chance the market prices, skew included. A single volatility for every strike gets this wrong: on one live 10-day BTC expiry it gave a fall below 90% of the forward a 28% chance, where the skew prices it at 21%.
+- **How implied volatility moves when the price does**, in the what-if tools. Choose one of three rules of thumb under the levers:
+  - **Follows the skew** (the default): each strike's volatility moves along today's skew. When puts cost more than calls, a fall lifts volatility; when calls cost more, a rise does.
+  - **Stays at each strike**: every option keeps today's volatility, as earlier versions did.
+  - **Moves with the price**: the skew slides with the price, so at-the-money volatility stays where it is.
+
+  None of the rules changes today's values, and the volatility lever adds on top of whichever you pick. These are rules of thumb from Emanuel Derman's "Regimes of Volatility" (1999), not forecasts. The hedge simulator keeps each option at today's volatility.
+
+### Find a trade for your view
+
+Pick an expiry date and type the range you think the price will be in on that date, or use one of the quick ranges, then press **Find trades**.
+
+- Your range is read as 80% likely, so a narrow range says you are sure and a wide one that you are not.
+- Every single call and put, call and put spread, straddle and strangle on that date is priced as you would trade it (ask to buy, bid to sell, or the mark), with Bybit's fees. Each is scored by its average profit at expiry if your view is right, per dollar it could lose.
+- The best of each kind is shown with the most it can lose and gain, its break-evens, and its chance of profit on your view next to the market's. Kinds that lose money on average even if you are right are listed by name.
+- The market's own odds for your range, and its own 80% range, are shown too. A trade can only pay on average if you are right and the market is not.
+- **Load into the builder** puts one contract of each option in your position, where the what-if tools take over.
+
+The finder looks at one expiry at a time and values trades at expiry. It places no orders.
 
 ### Gamma trading (optional)
 
@@ -88,6 +114,8 @@ Every result (what you pay, the most you can lose and gain, break-evens, charts,
 | `cryptoptions.black76` | Black-76 price on the forward, Greeks, implied vol solver |
 | `cryptoptions.symbols` | Parses Bybit option symbols, time to the 08:00 UTC expiry |
 | `cryptoptions.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
+| `cryptoptions.smile` | Each expiry's volatility skew: IV between strikes, how IV moves with the price, and the chance the price ends above a level |
+| `cryptoptions.finder` | Trade finder: ranks long-premium trades in one expiry for a price range you expect |
 | `cryptoptions.market` | Live chains and daily and hourly closes from Bybit's public API (no key needed), and demo data |
 | `cryptoptions.account` | Your open option positions, read from Bybit with a read-only key, and how each was opened |
 | `cryptoptions.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
@@ -115,7 +143,8 @@ pytest
 ## Not yet included
 
 - The dynamic premium cap from the project brief
-- A spot-to-volatility link: the volatility lever moves only when you move it
+- Implied volatility over time: as days pass in the what-if tools, each option keeps its own expiry's volatility rather than taking on that of shorter expiries
+- Trades over more than one expiry in the finder, and butterflies
 - Saved and compared scenarios
 
 This is a learning and analysis tool, not trading advice. Check every number against Bybit before you trade.
