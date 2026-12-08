@@ -32,6 +32,13 @@ def test_page_and_status():
     assert "BTC" in client.get("/api/coins").json()["coins"]
 
 
+def test_faq_page_is_served_and_linked_from_the_desk():
+    r = client.get("/faq")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "Frequently asked questions" in r.text
+    assert 'href="/faq"' in client.get("/").text
+
+
 def test_chain_shape():
     data = client.get("/api/chain/ETH").json()
     assert data["source"] == "demo"

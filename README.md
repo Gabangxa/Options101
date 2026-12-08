@@ -36,6 +36,8 @@ Not sure which trade to pick? **Find a trade for your view**, under your positio
 
 Prices refresh every 15 seconds. By default, buys are priced at the ask and sells at the bid, which is what you would actually trade at. Switch to "Price at mark" to see mid-market values.
 
+Questions about using it are answered on the **FAQ** page, linked from the top bar (http://127.0.0.1:8000/faq).
+
 ### The volatility skew
 
 Options at different strikes trade at different implied volatilities: the skew. The app joins each expiry's mark IVs into a smooth curve and uses it in two places.

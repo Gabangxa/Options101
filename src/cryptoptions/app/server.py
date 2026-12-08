@@ -521,6 +521,10 @@ def create_app(
     def index():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/faq")
+    def faq():
+        return FileResponse(STATIC / "faq.html")
+
     return app
 
 

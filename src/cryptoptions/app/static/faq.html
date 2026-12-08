@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Options101: questions and answers</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script>
+    try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="/">Options101</a>
+    <a class="bar-link" href="/">Back to the desk</a>
+  </header>
+
+  <main class="faq-page">
+    <div class="faq-intro">
+      <h1>Frequently asked questions</h1>
+      <p>How to use Options101, what its numbers mean and where they stop. It is a learning and analysis tool, not trading advice: check every number on Bybit before you trade.</p>
+      <nav class="faq-toc" aria-label="Sections">
+        <a href="#start">Getting started</a>
+        <a href="#build">Building a position</a>
+        <a href="#numbers">Reading the numbers</a>
+        <a href="#whatif">What if</a>
+        <a href="#finder">Finding a trade</a>
+        <a href="#account">Your Bybit positions</a>
+        <a href="#gamma">Gamma trading</a>
+        <a href="#limits">Limits and accuracy</a>
+      </nav>
+    </div>
+
+    <section class="sheet faq-section" id="start" aria-labelledby="start-title">
+      <h2 id="start-title">Getting started</h2>
+
+      <div class="faq-q" id="how-start">
+        <h3>How do I start the app?</h3>
+        <p>In a terminal:</p>
+        <pre><code>cd Options101
+source .venv/bin/activate
+options101</code></pre>
+        <p>It opens <code>http://127.0.0.1:8000</code> in your browser. Press Ctrl+C in the terminal to stop it. The first install is in the README.</p>
+      </div>
+
+      <div class="faq-q" id="not-found">
+        <h3>The terminal says "options101: command not found".</h3>
+        <p>The app's Python environment is not switched on in that terminal. Run <code>source .venv/bin/activate</code> from the <code>Options101</code> folder first, or start it with <code>.venv/bin/options101</code>. If <code>.venv</code> does not exist yet, follow the install steps in the README.</p>
+      </div>
+
+      <div class="faq-q" id="port">
+        <h3>It says the address is already in use.</h3>
+        <p>Another copy is probably running already: open <code>http://127.0.0.1:8000</code>. To run a second one, pick another port with <code>options101 --port 8080</code>. Add <code>--no-browser</code> if you do not want a new tab.</p>
+      </div>
+
+      <div class="faq-q" id="demo">
+        <h3>Can I try it without live prices or without internet?</h3>
+        <p>Yes: <code>options101 --demo</code> uses made-up sample prices and sample Bybit positions, and needs no connection. The top bar says "Demo data, not live prices" with an amber dot, so you cannot mistake it for the market.</p>
+      </div>
+
+      <div class="faq-q" id="fresh">
+        <h3>How fresh are the prices?</h3>
+        <p>They refresh every 15 seconds. The top bar shows the time of the last update. A green dot means live Bybit prices, amber means demo data, and red means the app could not reach Bybit, with the reason next to it. Bybit's public prices need no account or key.</p>
+      </div>
+
+      <div class="faq-q" id="trades">
+        <h3>Does it place trades?</h3>
+        <p>No. Options101 reads public prices, and your positions if you give it a read-only key. It cannot place, change or cancel an order. You trade on Bybit.</p>
+      </div>
+
+      <div class="faq-q" id="saved">
+        <h3>Is my position saved?</h3>
+        <p>No: the position you are building is cleared when you reload the page or switch coin. Your settings are kept in this browser: the coin, the fee switch and rate, how implied volatility follows the price, the gamma panel on or off, and light or dark mode.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="build" aria-labelledby="build-title">
+      <h2 id="build-title">Building a position</h2>
+
+      <div class="faq-q" id="buy">
+        <h3>How do I buy an option?</h3>
+        <ol>
+          <li>Choose a coin in the top bar.</li>
+          <li>Choose an expiry date above the chain.</li>
+          <li>Click an <b>ask</b> price: calls on the left pay off if the price rises, puts on the right if it falls.</li>
+        </ol>
+        <p>With no position yet, the right side also offers examples for the chosen date: a call, a put, a straddle and a call spread. Each option you add appears under "Your position", where you can switch it between buy and sell, change the quantity, or remove it with ×.</p>
+      </div>
+
+      <div class="faq-q" id="kinds">
+        <h3>What can I build?</h3>
+        <p>Positions where you pay up front and can never lose more than you paid: single calls and puts, straddles, strangles, and call or put debit spreads. You choose a direction and a size; the app does the rest.</p>
+      </div>
+
+      <div class="faq-q" id="sell">
+        <h3>Why can't I sell an option on its own?</h3>
+        <p>A sold option on its own can lose far more than it brings in, and Options101 only allows positions whose loss is capped at what you paid. Click a <b>bid</b> to sell as part of a spread, where a bought option of the same type covers it. If a position breaks the rule, the app says why, for example "More calls are sold than bought, so the loss is unlimited if the price rises."</p>
+      </div>
+
+      <div class="faq-q" id="locked">
+        <h3>Why are the other expiry dates greyed out?</h3>
+        <p>All the options in one position share an expiry date. Remove them to switch dates, or use the trade finder, which can look at any date while your position stays put.</p>
+      </div>
+
+      <div class="faq-q" id="mark">
+        <h3>What is the difference between "Price at bid and ask" and "Price at mark"?</h3>
+        <p><b>Price at bid and ask</b>, the default, prices a buy at the ask and a sell at the bid: what you would actually trade at. <b>Price at mark</b> uses Bybit's mark price, a mid-market value, which shows the position without the cost of crossing the spread. The gap between the two is a real cost of trading.</p>
+      </div>
+
+      <div class="faq-q" id="wide">
+        <h3>What does the "Wide market" warning mean?</h3>
+        <p>The option's bid and ask are more than 5 volatility points apart, so you lose a lot just getting in and out. A nearby strike or a busier expiry is usually cheaper to trade. Hover over any IV in the chain to see its spread.</p>
+      </div>
+
+      <div class="faq-q" id="forward">
+        <h3>Why does the price above the chain differ from the price on Bybit's chart?</h3>
+        <p>It is the forward for that expiry: the underlying price Bybit quotes with that date's options, which is the market's price for the coin on that date. Options are valued on the forward, so it can sit a little away from the spot price, and every expiry has its own.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="numbers" aria-labelledby="numbers-title">
+      <h2 id="numbers-title">Reading the numbers</h2>
+
+      <div class="faq-q" id="facts">
+        <h3>What do the numbers under my position mean?</h3>
+        <ul>
+          <li><b>You pay</b>: the premium plus the fee to open.</li>
+          <li><b>Most you can lose</b>: what you lose if every option expires worthless.</li>
+          <li><b>Most you can gain</b>: capped by any option you sold, or "No limit".</li>
+          <li><b>Break-even at expiry</b>: the price you need on the expiry date to get your money back.</li>
+          <li><b>Chance of profit at expiry</b>: the market's odds that you finish above zero.</li>
+          <li><b>Trading fees</b> and <b>Cost to get out today</b>: what opening and closing cost, including the spread.</li>
+        </ul>
+        <p>Prices are in USDT and include Bybit's fees unless you turn them off.</p>
+      </div>
+
+      <div class="faq-q" id="chance">
+        <h3>How is the chance of profit worked out?</h3>
+        <p>From the market's own prices, including its volatility skew (options at different strikes trading at different implied volatilities). It is the market's view, not a forecast, and it ignores your own view. Using one volatility for every strike gets it wrong: on one live 10-day BTC expiry it gave a fall below 90% of the forward a 28% chance where the skew priced it at 21%.</p>
+      </div>
+
+      <div class="faq-q" id="fees">
+        <h3>Which fees are included?</h3>
+        <ul>
+          <li><b>Trading fee</b>, to open and to close early: the smaller of the fee rate times the index price, and 7% of the option's price. The default rate is 0.03%, Bybit's rate for orders that fill immediately. Set 0.02% if you use limit orders that wait on the book, or your own VIP rate.</li>
+          <li><b>Settlement fee</b>, only on options that expire in the money: the smaller of 0.015% (BTC and ETH) or 0.02% (other coins) times the index price, and 12.5% of the option's value. Daily options have none.</li>
+        </ul>
+        <p>Untick "Include Bybit fees" to see results without them.</p>
+      </div>
+
+      <div class="faq-q" id="iv">
+        <h3>What is implied volatility (IV)?</h3>
+        <p>The size of moves the option's price assumes, as a yearly percentage. Higher IV makes options dearer. Divide it by about 19 for a typical daily move: 48% IV is about 2.5% a day.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="whatif" aria-labelledby="whatif-title">
+      <h2 id="whatif-title">What if</h2>
+
+      <div class="faq-q" id="levers">
+        <h3>What do the levers do?</h3>
+        <p><b>Price change</b> moves the coin's price, <b>Days from now</b> moves the clock forward up to expiry, and <b>Volatility change</b> raises or lowers implied volatility in points. The sentence at the top says what your position would be worth then, in plain words, and which IV each option is priced at. <b>Reset to today</b> puts all three back.</p>
+      </div>
+
+      <div class="faq-q" id="charts">
+        <h3>How do I read the charts?</h3>
+        <p>The line chart shows profit or loss by price today, on your what-if day and at expiry. The heatmap shows it by price and day together, at your volatility setting: green is profit, red is loss. Click any cell to make it your what-if.</p>
+      </div>
+
+      <div class="faq-q" id="volrule">
+        <h3>Which "implied volatility" rule should I pick?</h3>
+        <p>When the price moves, the IV of the options you hold moves too, and nobody knows exactly how. The three choices are common rules of thumb:</p>
+        <ul>
+          <li><b>Follows the skew</b> (the default): each strike's IV moves along today's skew. When puts cost more than calls, a fall lifts IV; when calls cost more, a rise does.</li>
+          <li><b>Stays at each strike</b>: every option keeps today's IV whatever the price does.</li>
+          <li><b>Moves with the price</b>: the skew slides with the price, so at-the-money IV stays where it is.</li>
+        </ul>
+        <p>None of them changes today's values, and the volatility lever adds on top of whichever you pick. If the choice changes your answer a lot, your trade depends on volatility as much as on direction.</p>
+      </div>
+
+      <div class="faq-q" id="matters">
+        <h3>What does "What matters most this week" tell me?</h3>
+        <p>How much three things would move your result over the next week (or until expiry, if sooner): a typical week's price move, the days passing with no price change, and implied volatility dropping 5 points. They are ranked biggest first, so you can see which assumption your trade rests on.</p>
+      </div>
+
+      <div class="faq-q" id="decay">
+        <h3>Why do I lose money when nothing happens?</h3>
+        <p>An option loses a little value every day as expiry gets closer. This is time decay, or theta. A buyer has to be right about the move and also early enough. Move the days lever with no price change to see what waiting costs.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="finder" aria-labelledby="finder-title">
+      <h2 id="finder-title">Finding a trade for your view</h2>
+
+      <div class="faq-q" id="finder-how">
+        <h3>How do I use "Find a trade for your view"?</h3>
+        <p>Pick an expiry date, type the range you think the price will be in on that date, and press <b>Find trades</b>. The quick buttons fill in a range for you: "Rises 5 to 15%", "Falls 5 to 15%" and "Stays within 3%".</p>
+      </div>
+
+      <div class="faq-q" id="finder-range">
+        <h3>What does my range mean to the finder?</h3>
+        <p>It is read as 80% likely: most of the time the price lands inside it, sometimes outside. A narrow range says you are sure, a wide one that you are not. A single price is read as a very narrow range.</p>
+      </div>
+
+      <div class="faq-q" id="finder-rank">
+        <h3>How are the trades ranked?</h3>
+        <p>Every single call and put, call and put spread, straddle and strangle on that date is priced as you would trade it, with fees. Each is scored by its average profit at expiry if your view is right, per dollar it could lose, and the best of each kind is shown, top first. Options very far out of the money (delta under 0.02) or so deep in it that they move almost one for one with the price (delta over 0.98) are left out.</p>
+      </div>
+
+      <div class="faq-q" id="finder-none">
+        <h3>Why does it say a trade loses money even if I am right?</h3>
+        <p>Your view has to differ from the market's by more than the trade's costs. If your range is close to what the market already expects, the spread and fees eat the difference. Each result shows the market's own odds for your range and its own 80% range, so you can see how far apart the two views are.</p>
+      </div>
+
+      <div class="faq-q" id="finder-chance">
+        <h3>Why are there two chances of profit?</h3>
+        <p>One is on your view, one is the market's. When yours is much higher, you are betting the market is wrong, which is the only way any trade can pay on average.</p>
+      </div>
+
+      <div class="faq-q" id="finder-load">
+        <h3>What does "Load into the builder" do?</h3>
+        <p>It replaces your position with that trade, one contract of each option, asking first if you were building something. The what-if tools then take over. Set the quantity in the builder.</p>
+      </div>
+
+      <div class="faq-q" id="finder-stale">
+        <h3>Why did the results fade?</h3>
+        <p>Your range, date, pricing or fees changed since the search ran, so the results no longer answer what is on screen. They stay visible for comparison. Press <b>Find trades</b> to update them.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="account" aria-labelledby="account-title">
+      <h2 id="account-title">Your Bybit positions</h2>
+
+      <div class="faq-q" id="connect">
+        <h3>How do I see the options I hold on Bybit?</h3>
+        <ol>
+          <li>On Bybit, under API management, create a system-generated key with <b>Read-only</b> permission.</li>
+          <li>Put it in a <code>.env</code> file in the folder you start the app from:
+            <pre><code>BYBIT_API_KEY=your key
+BYBIT_API_SECRET=your secret</code></pre></li>
+          <li>Restart the app.</li>
+        </ol>
+        <p>Your positions then appear in a panel at the top and refresh every 15 seconds.</p>
+      </div>
+
+      <div class="faq-q" id="key-safe">
+        <h3>Is my key safe?</h3>
+        <p>The app refuses any key that is allowed to trade, and calls only three read endpoints. The secret is never sent, logged or shown: each request carries a signature made from it, and the page shows only the key's first and last four characters. The app answers only to <code>127.0.0.1</code> and <code>localhost</code>, so another website cannot read your positions through your browser. <code>.env</code> is never committed to git.</p>
+      </div>
+
+      <div class="faq-q" id="key-expiry">
+        <h3>Why does the panel say my key expires?</h3>
+        <p>Bybit keys that are not bound to an IP address expire, typically after about three months. The panel shows the date and warns two weeks ahead. Create a new read-only key, update <code>.env</code> and restart.</p>
+      </div>
+
+      <div class="faq-q" id="pnl-differs">
+        <h3>Why is my profit different from Bybit's?</h3>
+        <p>Options101 shows it after fees: the fees you paid to open, and the fee to close at your fee rate. Bybit's own figure, before fees, is shown under it.</p>
+      </div>
+
+      <div class="faq-q" id="view-held">
+        <h3>Can I run what-ifs on what I hold?</h3>
+        <p>Yes. <b>View in the what-if tools</b> loads a group (same coin and expiry) into the builder at your average entry prices and the fees you actually paid. A group the builder cannot take, such as a sold option on its own, says why.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="gamma" aria-labelledby="gamma-title">
+      <h2 id="gamma-title">Gamma trading</h2>
+
+      <div class="faq-q" id="gamma-what">
+        <h3>What is the Gamma trading panel, and do I need it?</h3>
+        <p>You do not: it is off by default, and buying an option works the same either way. Turned on, it explores hedging a bought option with the perpetual future so that a move either way can pay. It shows the daily move your option needs to break even, how much the coin has actually moved over the last 30 days, and a hedge simulator. It places no orders and does not change your position.</p>
+      </div>
+
+      <div class="faq-q" id="gamma-loss">
+        <h3>Can hedging lose more than the premium?</h3>
+        <p>Yes. On its own a bought option can lose no more than you paid. Hedged, the perpetual's fees, funding and the moves between re-hedges are losses of their own. The simulator always shows the hedged worst case, and flags it when it goes beyond the premium.</p>
+      </div>
+
+      <div class="faq-q" id="gamma-sim">
+        <h3>What is the difference between "Simulated" and "Replay recent days"?</h3>
+        <p><b>Simulated</b> runs a few hundred made-up hourly price paths at a volatility you choose and shows how the results spread out. <b>Replay recent days</b> applies the coin's actual hourly moves from the last few days to today's price. Neither is a forecast. Nothing is calculated until you press <b>Run simulation</b>.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="limits" aria-labelledby="limits-title">
+      <h2 id="limits-title">Limits and accuracy</h2>
+
+      <div class="faq-q" id="accurate">
+        <h3>How accurate are the prices?</h3>
+        <p>Options are priced with Black-76 on the forward. A check script in the repository (<code>scripts/validate_bybit.py</code>) prices every listed option with Bybit's own mark IV and checks that the result is within one tick of Bybit's mark price, and that the Greeks agree.</p>
+      </div>
+
+      <div class="faq-q" id="not-yet">
+        <h3>What does it not do yet?</h3>
+        <ul>
+          <li>As days pass in the what-if tools, each option keeps its own expiry's IV, rather than taking on that of shorter expiries.</li>
+          <li>The finder looks at one expiry at a time, values trades at expiry only, and does not build butterflies.</li>
+          <li>Scenarios cannot be saved or compared.</li>
+          <li>Index prices are approximated by the forward for that expiry.</li>
+        </ul>
+      </div>
+
+      <div class="faq-q" id="theme">
+        <h3>Can I switch between light and dark mode?</h3>
+        <p>Yes, with the button at the right of the top bar on the desk. Until you choose, it follows your system setting.</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
