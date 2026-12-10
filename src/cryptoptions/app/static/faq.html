@@ -27,6 +27,7 @@
         <a href="#start">Getting started</a>
         <a href="#build">Building a position</a>
         <a href="#numbers">Reading the numbers</a>
+        <a href="#market">Reading the market</a>
         <a href="#whatif">What if</a>
         <a href="#finder">Finding a trade</a>
         <a href="#account">Your Bybit positions</a>
@@ -165,6 +166,51 @@ scripts/install-desktop.sh --uninstall  # remove it</code></pre>
       <div class="faq-q" id="iv">
         <h3>What is implied volatility (IV)?</h3>
         <p>The size of moves the option's price assumes, as a yearly percentage. Higher IV makes options dearer. Divide it by about 19 for a typical daily move: 48% IV is about 2.5% a day.</p>
+      </div>
+    </section>
+
+    <section class="sheet faq-section" id="market" aria-labelledby="market-title">
+      <h2 id="market-title">Reading the market</h2>
+
+      <div class="faq-q" id="market-what">
+        <h3>What are the four buttons under the forward price?</h3>
+        <p>The market read for the expiry you picked: <b>Volatility</b>, <b>Skew</b>, <b>Open contracts</b> and <b>Perpetual</b>. Each shows its reading in a word or two; click one for the numbers, what they mean and a table across expiry dates, and click it again to close. None of it is a forecast, and none of it changes a price or a result anywhere else in the app.</p>
+      </div>
+
+      <div class="faq-q" id="market-vol">
+        <h3>What do "IV cheap", "IV usual" and "IV rich" on the dates mean?</h3>
+        <p>They compare what options on that date are priced at (implied volatility at the money) with how much the price has actually been moving (its realized volatility over as many past days as the date has left, from 7 to 90). From 10% below the recent moves to 20% above them reads as usual, because implied volatility tends to sit a little above the moves that follow: that gap is what sellers of options are paid for. Below the band is cheap, above it rich. For a buyer, cheap means the options price in less movement than the price has lately been making, which is no promise that it keeps moving.</p>
+        <p>For BTC and ETH, the Volatility details also show Deribit's volatility index (DVOL), and where today's level sits within its past year. Two readings can disagree: options can be rich against the past year and still cheap against a wild last week.</p>
+      </div>
+
+      <div class="faq-q" id="market-skew">
+        <h3>What does the skew reading tell me?</h3>
+        <p>Which side costs more. It compares the call with a delta of 0.25 with the put with a delta of -0.25 on that date. When puts cost more, the market pays up for protection against a fall, so calls are the cheaper side; when calls cost more, the reverse. Within a vol point of each other reads as balanced. The skew is already in every price and chance of profit in the app: this only names which way it leans.</p>
+      </div>
+
+      <div class="faq-q" id="market-bars">
+        <h3>What are the coloured bars and labels on the strikes?</h3>
+        <p>The open contracts at each strike on that date, on Bybit and Deribit together: blue for calls, growing toward the calls side, and orange for puts, growing toward the puts side. Longer bars mean more contracts. Hover over a strike for the numbers. The labels mark the strike with the most calls, the one with the most puts, and max pain; click a label for the details.</p>
+      </div>
+
+      <div class="faq-q" id="market-pain">
+        <h3>What is max pain, and should I trade toward it?</h3>
+        <p>Max pain is the settlement price at which the open options on that date would pay their holders the least. Some traders expect the price to drift toward it into expiry, and the dealers on the other side of a strike with many contracts can slow the price near it while they hedge. Neither is reliable, so it is shown as where contracts sit, not where the price is going.</p>
+      </div>
+
+      <div class="faq-q" id="market-deribit">
+        <h3>Why does Options101 read Deribit?</h3>
+        <p>Deribit holds most of the crypto option market: about twelve times Bybit's open BTC contracts in December 2026. Counting only Bybit's would miss where most traders are positioned. Options101 reads Deribit's public data with no key or account and never trades there. For a coin Deribit does not list, such as XAUT, MNT or DOGE, the counts are Bybit's alone, and the details say so.</p>
+      </div>
+
+      <div class="faq-q" id="market-crowd">
+        <h3>What does the Perpetual reading show?</h3>
+        <p>What traders of the coin's USDT perpetual on Bybit are doing over the past week: funding (positive means traders holding leveraged longs pay those holding shorts), the share of accounts that are net long, and open interest. It is context: on their own these readings say little about where the price goes next, though very lopsided ones show a crowded trade that can unwind sharply.</p>
+      </div>
+
+      <div class="faq-q" id="market-refresh">
+        <h3>How often does the market read update?</h3>
+        <p>Every minute. Open contracts and the perpetual change slowly, so this is enough, and it keeps the requests to Bybit and Deribit few.</p>
       </div>
     </section>
 

@@ -21,10 +21,15 @@ const state = {
   volRule: ["skew", "strike", "moneyness"].includes(safeGet("volRule")) ? safeGet("volRule") : "skew",
   // the trade finder: its last answer, and the request it answered (JSON), as for the hedge simulator
   finder: { open: true, expiry: null, result: null, key: null, error: null, running: false },
+  // the market read: volatility, skew, open contracts and the perpetual, from /api/market-read
+  read: { coin: null, data: null, error: null },
+  readOpen: null,        // which of its details is open: "vol", "skew", "oi", "crowd" or null
 };
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_MS = 15000;
+// open contracts and the perpetual change slowly, and the server caches them for longer still
+const READ_REFRESH_MS = 60000;
 const SVG = "http://www.w3.org/2000/svg";
 
 /* ---------- formatting ---------- */
@@ -151,6 +156,7 @@ function switchCoin(coin) {
   resetLevers();
   renderPosition();
   loadChain();
+  loadRead();
 }
 
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
@@ -199,11 +205,15 @@ function renderExpiries() {
   box.replaceChildren(...state.chain.expiries.map((e) => {
     const locked = state.legExpiry && state.legExpiry !== e.code;
     const d = new Date(e.expiry);
+    const r = readOf(e.code);
+    const tag = r?.vol_tag;
     return el("button", {
       type: "button", role: "tab", "aria-selected": String(e.code === state.expiry),
-      disabled: locked, title: locked ? "Your position uses another expiry. Clear it to switch." : null,
+      disabled: locked,
+      title: locked ? "Your position uses another expiry. Clear it to switch." : tag ? volTitle(r) : null,
       onclick: () => { state.expiry = e.code; state.scrolledFor = null; renderExpiries(); renderChain(); renderFinder(); if (!state.legs.length) renderPosition(); },
-    }, d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }), el("small", {}, dayLabel(e.days)));
+    }, d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }), el("small", {}, dayLabel(e.days)),
+    tag ? el("small", { class: `vol-tag ${tag}` }, `IV ${tag}`) : null);
   }));
 }
 
@@ -235,9 +245,31 @@ function renderChain() {
     return kind === "call" ? [btn("sell", q.bid), btn("buy", q.ask), iv, delta] : [delta, iv, btn("sell", q.bid), btn("buy", q.ask)];
   };
 
+  const read = readOf(exp.code);
+  const interest = new Map((read?.strikes || []).filter((s) => s.listed).map((s) => [strikeKey(s.strike), s]));
+  const most = Math.max(0, ...[...interest.values()].map((s) => Math.max(s.calls, s.puts)));
+  const strikeCell = (strike) => {
+    const oi = interest.get(strikeKey(strike));
+    if (!oi || !(most > 0)) return el("td", { class: "strike" }, price(strike, fwd));
+    const at = (k) => k != null && strikeKey(k) === strikeKey(strike);
+    const marks = [
+      at(read.max_pain) ? "max pain" : null,
+      at(read.most_calls) ? "most calls" : null,
+      at(read.most_puts) ? "most puts" : null,
+    ].filter(Boolean);
+    return el("td", { class: "strike", title: oiTitle(oi, fwd) }, price(strike, fwd),
+      marks.length ? el("button", {
+        type: "button", class: "oi-mark", title: "What this means", onclick: () => openRead("oi"),
+      }, marks.join(", ")) : null,
+      el("span", { class: "oi-bars", "aria-hidden": "true" },
+        el("i", { class: "c", style: `width: calc(${(50 * oi.calls / most).toFixed(2)}% - 1px)` }),
+        el("i", { class: "p", style: `width: calc(${(50 * oi.puts / most).toFixed(2)}% - 1px)` })));
+  };
+
   body.replaceChildren(...exp.rows.map((r, i) => el("tr", {
     class: [i === atmIndex ? "atm" : "", r.strike < fwd ? "itm-call" : "", r.strike > fwd ? "itm-put" : ""].join(" "),
-  }, ...quoteCells(r.call, "call"), el("td", { class: "strike" }, price(r.strike, fwd)), ...quoteCells(r.put, "put"))));
+  }, ...quoteCells(r.call, "call"), strikeCell(r.strike), ...quoteCells(r.put, "put"))));
+  renderRead(exp);
 
   if (state.scrolledFor !== exp.code) {
     state.scrolledFor = exp.code;
@@ -245,6 +277,241 @@ function renderChain() {
     const scroller = $("chain-scroll");
     if (row) scroller.scrollTop = Math.max(row.offsetTop - scroller.clientHeight / 2, 0);
   }
+}
+
+/* ---------- the market read ---------- */
+
+let readTimer = null;
+let readSeq = 0;
+
+async function loadRead() {
+  clearTimeout(readTimer);
+  const coin = state.coin, seq = ++readSeq;
+  if (state.read.coin !== coin) state.read = { coin, data: null, error: null };
+  try {
+    const data = await api(`/api/market-read/${coin}`);
+    if (seq !== readSeq) return;
+    state.read = { coin, data, error: null };
+  } catch (e) {
+    if (seq !== readSeq) return;
+    state.read = { ...state.read, error: e.message };     // an earlier reading stays up, marked as stale
+  }
+  readTimer = setTimeout(loadRead, READ_REFRESH_MS);
+  if (state.chain && state.chain.coin === coin) { renderExpiries(); renderChain(); }
+}
+
+function readOf(code) {
+  if (state.read.coin !== state.coin || !state.read.data) return null;
+  return state.read.data.expiries.find((e) => e.code === code) || null;
+}
+
+function strikeKey(k) { return Number(k).toPrecision(12); }
+function volPct(v) { return `${(v * 100).toFixed(1)}%`; }
+function coins(n) { return `${num(n, n >= 1000 ? 0 : n >= 10 ? 1 : 2)} ${state.coin}`; }
+
+function volTitle(r) {
+  return `Implied volatility ${volPct(r.atm_iv)} at the money, against ${volPct(r.realized_vol)} `
+    + `in the price's moves over the last ${r.lookback_days} days`;
+}
+
+function oiTitle(s, ref) {
+  const deribit = s.deribit_calls + s.deribit_puts, all = s.calls + s.puts;
+  return `Open contracts at ${price(s.strike, ref)}: ${coins(s.calls)} in calls, ${coins(s.puts)} in puts`
+    + (all > 0 && deribit > 0 ? ` (${Math.round(100 * deribit / all)}% on Deribit)` : "");
+}
+
+function openRead(which) {
+  state.readOpen = state.readOpen === which ? null : which;
+  renderRead(currentExpiry());
+}
+
+const SKEW_WORDS = { puts: "puts cost more", calls: "calls cost more", balanced: "balanced" };
+
+function renderRead(exp) {
+  const box = $("read");
+  if (!exp) { box.replaceChildren(); return; }
+  const { data, error } = state.read.coin === state.coin ? state.read : { data: null, error: null };
+  if (!data) {
+    box.replaceChildren(el("p", { class: "read-note" }, error ? `Market read unavailable: ${error}` : "Reading the market..."));
+    return;
+  }
+  const r = readOf(exp.code);
+  if (!r) { box.replaceChildren(); return; }
+  const crowd = data.crowd;
+  const chip = (key, label, value, cls = "") => el("button", {
+    type: "button", class: "read-chip", "aria-expanded": String(state.readOpen === key), "aria-controls": "read-detail",
+    onclick: () => openRead(key),
+  }, el("small", {}, label), el("span", { class: cls }, value));
+  const chips = el("div", { class: "read-chips", role: "group", "aria-label": "Market read for this expiry" },
+    chip("vol", "Volatility", r.vol_tag || "no reading", r.vol_tag ? `tag-${r.vol_tag}` : ""),
+    chip("skew", "Skew", SKEW_WORDS[r.skew_tag] || "no reading"),
+    chip("oi", "Open contracts", r.max_pain != null ? `max pain ${price(r.max_pain, exp.forward)}` : "none"),
+    chip("crowd", "Perpetual", crowd?.funding_annual != null ? `funding ${pct(crowd.funding_annual * 100)} a year` : "no reading"));
+  const parts = [chips];
+  if (r.call_oi + r.put_oi > 0) {
+    parts.push(el("p", { class: "read-legend" }, "Bars on each strike: open contracts in ",
+      el("span", { class: "swatch c", "aria-hidden": "true" }), " calls and ",
+      el("span", { class: "swatch p", "aria-hidden": "true" }), " puts",
+      data.positioning_problem ? " on Bybit." : ", on Bybit and Deribit."));
+  }
+  if (error) parts.push(el("p", { class: "read-note" }, `Not refreshed: ${error}`));
+  const old = $("read-detail");
+  const scrolled = old ? old.scrollTop : 0;
+  if (state.readOpen) {
+    const detail = { vol: volDetail, skew: skewDetail, oi: oiDetail, crowd: crowdDetail }[state.readOpen](r, data, exp);
+    parts.push(el("div", { class: "read-detail", id: "read-detail" }, ...detail));
+  }
+  box.replaceChildren(...parts);
+  if ($("read-detail")) $("read-detail").scrollTop = scrolled;
+}
+
+function shortDay(iso) {
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+function readTable(heads, rows, currentIndex = -1) {
+  return el("table", { class: "read-table" },
+    el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...rows.map((cells, i) => el("tr", { class: i === currentIndex ? "current" : "" },
+      ...cells.map((c) => el("td", {}, c ?? "-"))))));
+}
+
+function expiryRows(data) {
+  // the chain's dates, so the tables read like the tabs above them
+  return (state.chain?.expiries || []).map((e) => [e, data.expiries.find((x) => x.code === e.code)]).filter(([, x]) => x);
+}
+
+function volDetail(r, data, exp) {
+  const out = [];
+  if (r.atm_iv == null) {
+    out.push(el("p", {}, "There are too few prices on this date to read its volatility."));
+  } else if (r.realized_vol == null) {
+    out.push(el("p", {}, `At the money, options on ${shortDay(exp.expiry)} are priced at ${volPct(r.atm_iv)} implied volatility. `,
+      data.history_problem || "There are no past moves to compare it with."));
+  } else {
+    const diff = r.iv_to_realized - 1;
+    const more = diff >= 0 ? `${Math.round(diff * 100)}% more` : `${Math.round(-diff * 100)}% less`;
+    const verdict = {
+      cheap: "cheap against recent moves",
+      usual: "about usual, as implied volatility tends to sit a little above the moves that follow",
+      rich: "rich against recent moves",
+    }[r.vol_tag];
+    out.push(el("p", {}, `At the money, options on ${shortDay(exp.expiry)} are priced at `, el("strong", {}, volPct(r.atm_iv)),
+      ` implied volatility. Over the last ${r.lookback_days} days the price moved at `, el("strong", {}, volPct(r.realized_vol)),
+      `, so these options price in ${more} movement than the price has been making: ${verdict}.`));
+  }
+  const idx = data.vol_index;
+  if (idx) {
+    out.push(el("p", {}, `Deribit's ${data.coin} volatility index (${idx.name}, 30 days ahead) is `, el("strong", {}, idx.value.toFixed(1)),
+      `, higher than on ${Math.round(idx.percentile)}% of days in the past year (range ${idx.low.toFixed(1)} to ${idx.high.toFixed(1)}).`));
+  } else if (data.vol_index_problem) {
+    out.push(el("p", { class: "read-note" }, data.vol_index_problem));
+  }
+  const rv = data.realized;
+  if (rv["7"] != null) {
+    out.push(el("p", {}, `The price moved at ${volPct(rv["7"])} over the last 7 days`,
+      rv["30"] != null ? `, ${volPct(rv["30"])} over 30` : "", rv["90"] != null ? ` and ${volPct(rv["90"])} over 90` : "", "."));
+  }
+  const rows = expiryRows(data);
+  out.push(readTable(["Date", "IV at the money", "Price moved", "Over", "Reading"],
+    rows.map(([e, x]) => [shortDay(e.expiry), x.atm_iv != null ? volPct(x.atm_iv) : null,
+      x.realized_vol != null ? volPct(x.realized_vol) : null, `${x.lookback_days} days`, x.vol_tag]),
+    rows.findIndex(([e]) => e.code === exp.code)));
+  out.push(el("p", { class: "read-note" }, "Past moves are not a forecast. Implied volatility from 10% below the price's "
+    + "recent moves to 20% above them reads as usual; below that band is cheap, above it rich. Each date is compared with "
+    + "as many past days as it has left, from 7 to 90."));
+  return out;
+}
+
+function skewDetail(r, data, exp) {
+  const out = [];
+  if (r.risk_reversal_points == null) {
+    out.push(el("p", {}, "There are too few prices on this date to read its skew."));
+  } else {
+    const gap = Math.abs(r.risk_reversal_points).toFixed(1);
+    const side = {
+      puts: `puts cost ${gap} vol points more. The market pays more for protection against a fall than for a bet on a rise, so calls are the cheaper side: a bought put pays the higher price, and a put spread sells some of it back.`,
+      calls: `calls cost ${gap} vol points more. The market pays more for a bet on a rise than for protection against a fall, so puts are the cheaper side: a bought call pays the higher price, and a call spread sells some of it back.`,
+      balanced: "calls and puts are priced within a vol point of each other.",
+    }[r.skew_tag];
+    out.push(el("p", {}, `On ${shortDay(exp.expiry)}, the call with a delta of 0.25 is priced at `, el("strong", {}, volPct(r.call_25d_iv)),
+      " implied volatility and the put with a delta of -0.25 at ", el("strong", {}, volPct(r.put_25d_iv)), `: ${side}`));
+    if (r.butterfly_points != null) {
+      const bf = r.butterfly_points;
+      out.push(el("p", {}, bf > 0
+        ? `On average the two sit ${bf.toFixed(1)} vol points above at-the-money: big moves either way are priced higher than small ones.`
+        : `On average the two sit ${Math.abs(bf).toFixed(1)} vol points below at-the-money: big moves are priced no higher than small ones.`));
+    }
+  }
+  const rows = expiryRows(data);
+  out.push(readTable(["Date", "0.25 call", "-0.25 put", "Call less put", "Reading"],
+    rows.map(([e, x]) => [shortDay(e.expiry), x.call_25d_iv != null ? volPct(x.call_25d_iv) : null,
+      x.put_25d_iv != null ? volPct(x.put_25d_iv) : null,
+      x.risk_reversal_points != null ? `${x.risk_reversal_points > 0 ? "+" : ""}${x.risk_reversal_points.toFixed(1)}` : null,
+      SKEW_WORDS[x.skew_tag]]),
+    rows.findIndex(([e]) => e.code === exp.code)));
+  out.push(el("p", { class: "read-note" }, "The skew is part of every price in the app already: the what-if tools and the "
+    + "chance of profit read it. This shows which side it favours."));
+  return out;
+}
+
+function oiDetail(r, data, exp) {
+  const out = [];
+  const fwd = exp.forward;
+  const total = r.call_oi + r.put_oi;
+  if (!(total > 0)) {
+    out.push(el("p", {}, "No open contracts were found on this date."));
+  } else {
+    const share = Math.round(100 * r.deribit_oi / total);
+    out.push(el("p", {}, `Open contracts on ${shortDay(exp.expiry)}: `, el("strong", {}, coins(r.call_oi)), " in calls and ",
+      el("strong", {}, coins(r.put_oi)), " in puts",
+      r.put_call != null ? ` (puts per call: ${r.put_call.toFixed(2)})` : "",
+      r.deribit_oi > 0 ? `, ${share}% of them on Deribit.` : ", all on Bybit."));
+    const unlisted = (k) => r.strikes.find((s) => s.strike === k && !s.listed) ? " (not listed on Bybit)" : "";
+    const facts = [];
+    if (r.most_calls != null) facts.push(`Most calls: ${price(r.most_calls, fwd)}${unlisted(r.most_calls)}.`);
+    if (r.most_puts != null) facts.push(`Most puts: ${price(r.most_puts, fwd)}${unlisted(r.most_puts)}.`);
+    if (r.max_pain != null) facts.push(`Max pain: ${price(r.max_pain, fwd)}${unlisted(r.max_pain)}, the price at which these options would pay their holders the least if they settled there.`);
+    out.push(el("p", {}, facts.join(" ")));
+    const top = [...r.strikes].sort((a, b) => (b.calls + b.puts) - (a.calls + a.puts)).slice(0, 8)
+      .sort((a, b) => a.strike - b.strike);
+    out.push(readTable(["Strike", "Calls", "Puts", "On Deribit"],
+      top.map((s) => [price(s.strike, fwd) + (s.listed ? "" : " *"), coins(s.calls), coins(s.puts),
+        s.calls + s.puts > 0 ? `${Math.round(100 * (s.deribit_calls + s.deribit_puts) / (s.calls + s.puts))}%` : null])));
+    if (top.some((s) => !s.listed)) out.push(el("p", { class: "read-note" }, "* Listed on Deribit only."));
+  }
+  if (data.positioning_problem) out.push(el("p", { class: "read-note" }, data.positioning_problem));
+  out.push(el("p", { class: "read-note" }, "This is where contracts sit, not where the price is going. Some traders "
+    + "expect the price to drift toward max pain into expiry, and the dealers on the other side of a large strike can slow "
+    + "the price near it while they hedge; neither is reliable."));
+  return out;
+}
+
+function crowdDetail(r, data) {
+  const c = data.crowd;
+  if (!c) return [el("p", {}, data.crowd_problem || "The perpetual could not be read.")];
+  const out = [];
+  if (c.funding_rate != null) {
+    const sign = c.funding_rate > 0 ? "Positive funding means traders holding leveraged longs pay those holding shorts: the crowd leans long."
+      : c.funding_rate < 0 ? "Negative funding means traders holding shorts pay those holding longs: the crowd leans short."
+      : "Zero funding means neither side pays the other.";
+    out.push(el("p", {}, `Funding on ${c.symbol} last settled at ${pct(c.funding_rate * 100, 4)}`,
+      c.funding_hours ? ` for ${c.funding_hours} hours` : "", ", ",
+      c.funding_annual != null ? el("strong", {}, `${pct(c.funding_annual * 100)} a year`) : "", " at that rate",
+      c.funding_week_annual != null ? `; over the past week, ${pct(c.funding_week_annual * 100)} a year` : "", `. ${sign}`));
+  }
+  if (c.long_share != null) {
+    out.push(el("p", {}, `${Math.round(c.long_share * 100)}% of Bybit accounts holding ${c.symbol} are net long`,
+      c.long_share_before != null ? `, against ${Math.round(c.long_share_before * 100)}% a week ago.` : "."));
+  }
+  if (c.open_interest != null) {
+    const change = c.open_interest_before ? c.open_interest / c.open_interest_before - 1 : null;
+    out.push(el("p", {}, `Open interest on the perpetual: ${coins(c.open_interest)}`,
+      change != null ? `, ${change >= 0 ? "up" : "down"} ${Math.abs(change * 100).toFixed(1)}% on a week ago.` : "."));
+  }
+  out.push(el("p", { class: "read-note" }, "Context, not a forecast: on their own these readings say little about where "
+    + "the price goes next. Very lopsided ones show a crowded trade, which can unwind sharply either way."));
+  return out;
 }
 
 /* ---------- position ---------- */

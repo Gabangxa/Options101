@@ -30,6 +30,8 @@ CACHE_SECONDS = 15.0
 HISTORY_CACHE_SECONDS = 300.0
 # Bybit's "params error". The only kline parameter that varies is the symbol.
 BYBIT_PARAMS_ERROR = 10001
+# Days of perpetual funding, positioning and open interest read for the market read.
+CROWD_DAYS = 7
 _DAY_MS = 86_400_000
 _HOUR_MS = 3_600_000
 
@@ -139,6 +141,23 @@ class PriceHistory:
     closes: list[DailyClose] | list[HourlyClose]
 
 
+@dataclass(frozen=True)
+class Reading:
+    at: datetime
+    value: float
+
+
+@dataclass
+class PerpCrowd:
+    """What traders of the coin's USDT perpetual are doing: context for a view, not a forecast."""
+    coin: str
+    symbol: str
+    source: str              # "live" or "demo"
+    funding: list[Reading]         # each settled funding rate, a decimal per funding interval, oldest first
+    long_share: list[Reading]      # daily: the share of accounts holding the perpetual that are net long
+    open_interest: list[Reading]   # daily: the perpetual's open contracts, in coins
+
+
 def perpetual_symbol(coin: str) -> str:
     return f"{coin}USDT"
 
@@ -221,6 +240,17 @@ def _completed_klines(body: dict, interval_ms: int) -> list[tuple[int, float]]:
             raise RuntimeError(f"Bybit kline close of {close} is not a price")
         completed.append((start_ms, close))
     return completed
+
+
+def parse_readings(body: dict, value_key: str, time_key: str) -> list[Reading]:
+    """The rows of a Bybit list body as readings of ``value_key`` at ``time_key``, oldest first."""
+    try:
+        readings = [Reading(from_millis(row[time_key]), float(row[value_key])) for row in body["result"]["list"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"Bybit {value_key} data was not in the expected shape ({exc!r})") from exc
+    if any(not math.isfinite(r.value) for r in readings):
+        raise RuntimeError(f"Bybit sent a {value_key} that is not a number")
+    return sorted(readings, key=lambda r: r.at)
 
 
 def parse_daily_klines(body: dict) -> list[DailyClose]:
@@ -321,15 +351,34 @@ class BybitSource:
             return build_chain(coin, "live", tickers["result"]["list"], ticks, now)
         return self._cached(f"chain:{coin}", load)
 
-    def _klines(self, coin: str, interval: str, count: int) -> dict:
-        # One extra candle, because the newest one is still forming and is dropped.
-        params = {"category": "linear", "symbol": perpetual_symbol(coin), "interval": interval, "limit": count + 1}
+    def _perpetual(self, coin: str, path: str, params: dict) -> dict:
         try:
-            return self._get("/v5/market/kline", params)
+            return self._get(path, {"category": "linear", "symbol": perpetual_symbol(coin), **params})
         except BybitError as exc:
             if exc.code == BYBIT_PARAMS_ERROR:
                 raise KeyError(f"No USDT perpetual for {coin}") from exc
             raise
+
+    def _klines(self, coin: str, interval: str, count: int) -> dict:
+        # One extra candle, because the newest one is still forming and is dropped.
+        return self._perpetual(coin, "/v5/market/kline", {"interval": interval, "limit": count + 1})
+
+    def crowd(self, coin: str) -> PerpCrowd:
+        """Funding, the long/short account ratio and open interest of the coin's USDT perpetual, over a week."""
+        def load():
+            # Funding settles every 1 to 8 hours depending on the coin, so 200 covers a week of any.
+            funding = self._perpetual(coin, "/v5/market/funding/history", {"limit": 200})
+            daily = {"limit": CROWD_DAYS + 1}
+            ratio = self._perpetual(coin, "/v5/market/account-ratio", {"period": "1d", **daily})
+            interest = self._perpetual(coin, "/v5/market/open-interest", {"intervalTime": "1d", **daily})
+            return PerpCrowd(
+                coin=coin, symbol=perpetual_symbol(coin), source="live",
+                funding=parse_readings(funding, "fundingRate", "fundingRateTimestamp"),
+                long_share=parse_readings(ratio, "buyRatio", "timestamp"),
+                open_interest=parse_readings(interest, "openInterest", "timestamp"),
+            )
+        # Funding settles at most hourly and the other two are daily, so the candles' lifetime fits.
+        return self._cached(f"crowd:{coin}", load, ttl=HISTORY_CACHE_SECONDS)
 
     def history(self, coin: str, days: int = 31) -> PriceHistory:
         """The last ``days`` completed daily closes of the coin's USDT perpetual, oldest first.
@@ -422,8 +471,50 @@ def _demo_walk(coin: str, count: int, periods_per_year: float, seed: str) -> lis
     return newest_first
 
 
+# The most open contracts at one demo strike, in USDT; Deribit's demo holds ten times as many.
+DEMO_OPEN_INTEREST_USD = 2e7
+
+
+def demo_open_interest(
+    seed: str, strike: float, forward: float, years: float, step: float, kind: OptionType, scale: float,
+) -> float:
+    """Open contracts at one strike, in coins, shaped like a real book.
+
+    Most sit near the price and on round strikes, and most are out of the
+    money: calls above the price, puts below. Seeded, so each refresh agrees.
+    """
+    rng = random.Random(f"{seed}-{strike}-{kind.value}")
+    lm = math.log(strike / forward) / max(math.sqrt(years), 0.1)
+    out_of_the_money = lm > 0 if kind is OptionType.CALL else lm < 0
+    weight = math.exp(-0.5 * (lm / 0.35) ** 2) * (1.0 if out_of_the_money else 0.35)
+    if round(strike / step) % 4 == 0:
+        weight *= 2.5
+    return round(scale * weight * rng.uniform(0.5, 1.5), 4)
+
+
 class DemoSource:
     name = "demo"
+
+    def crowd(self, coin: str) -> PerpCrowd:
+        """A synthetic week of funding, the long/short account ratio and open interest."""
+        if coin not in _DEMO_MARKETS:
+            raise KeyError(f"No demo market for {coin}")
+        spot = _DEMO_MARKETS[coin][0]
+        rng = random.Random(f"{coin}-crowd")
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        settled = now.replace(hour=now.hour - now.hour % 8, minute=0, second=0)
+        today = now.replace(hour=0, minute=0, second=0)
+        funding = [Reading(settled - timedelta(hours=8 * n), rng.gauss(0.0001, 0.00006)) for n in range(CROWD_DAYS * 3)]
+        days = [today - timedelta(days=n) for n in range(CROWD_DAYS + 1)]
+        long_share = [Reading(d, min(max(rng.gauss(0.62, 0.04), 0.3), 0.85)) for d in days]
+        contracts, interest = 3e9 / spot, []
+        for d in days:
+            interest.append(Reading(d, round(contracts, 3)))
+            contracts *= math.exp(-rng.gauss(0.0, 0.03))
+        return PerpCrowd(
+            coin=coin, symbol=perpetual_symbol(coin), source="demo",
+            funding=funding[::-1], long_share=long_share[::-1], open_interest=interest[::-1],
+        )
 
     def coins(self) -> list[str]:
         return list(_DEMO_MARKETS)
@@ -462,7 +553,9 @@ class DemoSource:
                             "bid1Price": bid, "ask1Price": ask, "markPrice": round(g.price, 6),
                             "markIv": iv, "bid1Iv": iv - 0.012 if bid > 0 else 0, "ask1Iv": iv + 0.012,
                             "underlyingPrice": forward, "delta": g.delta, "gamma": g.gamma,
-                            "vega": g.vega, "theta": g.theta, "openInterest": 0,
+                            "vega": g.vega, "theta": g.theta,
+                            "openInterest": demo_open_interest(f"{coin}-{exp:%Y%m%d}", k, forward, years, step, kind,
+                                                               DEMO_OPEN_INTEREST_USD / spot),
                         })
         return build_chain(coin, "demo", rows, {}, now)
 

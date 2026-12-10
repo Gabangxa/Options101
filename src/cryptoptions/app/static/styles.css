@@ -26,6 +26,8 @@
   --dot-ring: #ffffff;
   --heat-gain: #127a63;
   --heat-loss: #b53f36;
+  --oi-call: #257de0;
+  --oi-put: #f47230;
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
 }
@@ -38,7 +40,7 @@
     --gain: #43c3a0; --gain-soft: #143a33; --loss: #ee7a6e; --loss-soft: #3d2124;
     --focus: #8c97f5; --bar: #0b1120; --bar-text: #a9b3c9; --on-accent: #10172a; --on-loss: #10172a;
     --strike-bg: #1b2540; --itm-bg: #19223b; --track: #222c46; --warn: #e8b85c;
-    --chart-grid: #222c46; --chart-zero: #4a5675; --heat-mid: #1a2238; --dot-ring: #161f36; --heat-gain: #2b8f77; --heat-loss: #b35a51;
+    --chart-grid: #222c46; --chart-zero: #4a5675; --heat-mid: #1a2238; --dot-ring: #161f36; --heat-gain: #2b8f77; --heat-loss: #b35a51; --oi-call: #338ced; --oi-put: #e76624;
     color-scheme: dark;
   }
 }
@@ -48,7 +50,7 @@
   --gain: #43c3a0; --gain-soft: #143a33; --loss: #ee7a6e; --loss-soft: #3d2124;
   --focus: #8c97f5; --bar: #0b1120; --bar-text: #a9b3c9; --on-accent: #10172a; --on-loss: #10172a;
   --strike-bg: #1b2540; --itm-bg: #19223b; --track: #222c46; --warn: #e8b85c;
-  --chart-grid: #222c46; --chart-zero: #4a5675; --heat-mid: #1a2238; --dot-ring: #161f36; --heat-gain: #2b8f77; --heat-loss: #b35a51;
+  --chart-grid: #222c46; --chart-zero: #4a5675; --heat-mid: #1a2238; --dot-ring: #161f36; --heat-gain: #2b8f77; --heat-loss: #b35a51; --oi-call: #338ced; --oi-put: #e76624;
   color-scheme: dark;
 }
 
@@ -153,6 +155,49 @@ table.grid { width: 100%; border-collapse: collapse; font-size: 0.85rem; backgro
 .grid td.pick.bid button:hover { background: var(--loss-soft); }
 .grid td.pick button:disabled { color: var(--rule); cursor: default; background: none; }
 .grid td.held { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.expiries .vol-tag { font-size: 0.7rem; }
+.expiries .vol-tag.cheap { color: var(--accent); font-weight: 600; }
+.expiries .vol-tag.rich { color: var(--ink); font-weight: 600; }
+
+/* the market read: chips under the forward, a details panel, and open contracts on the strikes */
+.read { margin-top: 0.6rem; }
+.read-chips { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.read-chip {
+  border: 1px solid var(--rule); background: var(--panel); color: var(--ink); border-radius: 999px;
+  padding: 0.15rem 0.65rem; font-size: 0.8rem; cursor: pointer; line-height: 1.5;
+}
+.read-chip small { color: var(--muted); font-size: inherit; margin-right: 0.35rem; }
+.read-chip:hover { border-color: var(--accent); }
+.read-chip[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.read-chip .tag-cheap { color: var(--accent); font-weight: 600; }
+.read-chip .tag-rich { font-weight: 600; }
+.read-legend, .read-note { color: var(--muted); font-size: 0.75rem; margin-top: 0.4rem; max-width: 70ch; }
+.swatch { display: inline-block; width: 0.75rem; height: 4px; border-radius: 2px; vertical-align: middle; }
+.swatch.c { background: var(--oi-call); }
+.swatch.p { background: var(--oi-put); }
+.read-detail {
+  margin-top: 0.6rem; padding: 0.75rem 0.9rem; max-height: min(30vh, 17rem); overflow: auto;
+  border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); font-size: 0.85rem;
+}
+.read-detail p { margin: 0 0 0.5rem; max-width: 70ch; }
+.read-detail .read-note { margin-top: 0.5rem; }
+.read-table { border-collapse: collapse; font-size: 0.8rem; margin: 0.25rem 0 0.25rem; }
+.read-table th { color: var(--muted); font-weight: 500; text-align: right; padding: 0.15rem 0.6rem 0.25rem 0; border-bottom: 1px solid var(--rule); }
+.read-table td { text-align: right; padding: 0.15rem 0.6rem 0.15rem 0; border-bottom: 1px solid var(--rule-soft); white-space: nowrap; }
+.read-table th:first-child, .read-table td:first-child { text-align: left; }
+.read-table tr.current td { font-weight: 600; }
+.grid td.strike { position: relative; }
+.oi-bars { position: absolute; left: 2px; right: 2px; bottom: 2px; height: 5px; pointer-events: none; }
+.oi-bars i { position: absolute; top: 0; height: 5px; }
+/* each bar grows from the middle toward its own side of the chain, its outer end rounded */
+.oi-bars .c { right: calc(50% + 1px); background: var(--oi-call); border-radius: 2px 0 0 2px; }
+.oi-bars .p { left: calc(50% + 1px); background: var(--oi-put); border-radius: 0 2px 2px 0; }
+.oi-mark {
+  display: block; margin: 0 auto 0.15rem; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--muted); font-size: 0.68rem; font-weight: 500; text-decoration: underline dotted;
+}
+.oi-mark:hover { color: var(--accent); }
 
 /* work area */
 .work { padding: 1.25rem 1.5rem 3rem; display: grid; gap: 1rem; min-width: 0; }

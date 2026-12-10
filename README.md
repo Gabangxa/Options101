@@ -61,6 +61,17 @@ Prices refresh every 15 seconds. By default, buys are priced at the ask and sell
 
 Questions about using it are answered on the **FAQ** page, linked from the top bar (http://127.0.0.1:8000/faq).
 
+### The market read
+
+Under the forward price, four readings for the chosen expiry. Each shows a word or two; click it for the numbers, what they mean and a table across expiry dates.
+
+- **Volatility**: whether options on that date are cheap or rich against the price's own recent moves. At-the-money implied volatility is compared with the realized volatility of as many past days as the date has left (7 to 90). From 10% below to 20% above reads as usual, because implied volatility tends to sit a little above the moves that follow. Every expiry tab carries its reading, so the cheapest dates stand out. For BTC and ETH, Deribit's volatility index (DVOL) shows where today's level sits in its past year.
+- **Skew**: which side costs more, from the 25-delta call and put (the risk reversal), and how much the far strikes are priced above the middle.
+- **Open contracts**: where traders hold options on that date, on Bybit and Deribit together. Each strike in the chain carries a bar of its open calls and puts, and the strikes with the most calls, the most puts and max pain (the settlement price at which those options would pay their holders the least) are labelled.
+- **Perpetual**: funding, the share of accounts net long, and open interest on the coin's USDT perpetual over the past week.
+
+None of it is a forecast, and none of it changes a price or a result elsewhere in the app. Deribit holds most of the crypto option market (about twelve times Bybit's open BTC contracts in December 2026), so its open contracts are added to Bybit's; for coins it does not list, such as XAUT, MNT and DOGE, the counts are Bybit's alone. Deribit is read through its public API with no key or account, and Options101 never trades there. The read refreshes every minute.
+
 ### The volatility skew
 
 Options at different strikes trade at different implied volatilities: the skew. The app joins each expiry's mark IVs into a smooth curve and uses it in two places.
@@ -141,7 +152,9 @@ Every result (what you pay, the most you can lose and gain, break-evens, charts,
 | `cryptoptions.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
 | `cryptoptions.smile` | Each expiry's volatility skew: IV between strikes, how IV moves with the price, and the chance the price ends above a level |
 | `cryptoptions.finder` | Trade finder: ranks long-premium trades in one expiry for a price range you expect |
-| `cryptoptions.market` | Live chains and daily and hourly closes from Bybit's public API (no key needed), and demo data |
+| `cryptoptions.market` | Live chains, daily and hourly closes, and the perpetual's funding, long/short ratio and open interest from Bybit's public API (no key needed), and demo data |
+| `cryptoptions.deribit` | Open contracts per option and the DVOL volatility index from Deribit's public API (read only, no key), and demo data |
+| `cryptoptions.marketread` | The market read: volatility against past moves, skew, open contracts and max pain per expiry, and the perpetual's crowd |
 | `cryptoptions.account` | Your open option positions, read from Bybit with a read-only key, and how each was opened |
 | `cryptoptions.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
 | `cryptoptions.hedging` | Optional hedge simulator: delta-hedging a position with the perpetual along simulated or past hourly paths, after fees and funding |

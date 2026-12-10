@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..account import AccountError, DemoAccount, HeldOption, KeyInfo
 from ..black76 import greeks
+from ..deribit import DemoDeribit, DeribitSource
 from ..finder import View, find_trades
 from ..gamma import breakeven_move, daily_moves_pct, gross_gamma, realized_vol, rms_move_pct
 from ..hedging import (
@@ -31,6 +33,7 @@ from ..hedging import (
     whole_days_left,
 )
 from ..market import BybitSource, Chain, DemoSource
+from ..marketread import LOOKBACK_MAX, read_crowd, read_expiry, read_vol_index, realized_by_window
 from ..position import FeeSchedule, Leg, Position, PositionError
 from ..smile import Smile, VolRule
 from ..symbols import parse_symbol, year_fraction
@@ -165,6 +168,8 @@ def create_app(
     when there is none: started from the menu, the folder is not one you chose.
     """
     source = DemoSource() if demo else BybitSource()
+    # read only, for the market read: where traders hold options, and the implied volatility index
+    deribit = DemoDeribit() if demo else DeribitSource()
     if account is None and demo:
         account = DemoAccount(source)
     app = FastAPI(title="Options101", docs_url="/api/docs", redoc_url=None)
@@ -248,6 +253,56 @@ def create_app(
             "realized_vol_7d": realized_vol(closes, 7),
             "realized_vol_30d": realized_vol(closes, 30),
             "rms_daily_move_pct_30d": rms_move_pct(closes, 30),
+        }
+
+    def attempt(fetch, venue: str, missing: str):
+        """(what ``fetch`` returns, None), or (None, why not) for a market read that can do without it."""
+        try:
+            return fetch(), None
+        except KeyError:
+            return None, missing
+        except urllib.error.HTTPError as exc:
+            return None, f"{venue} answered with an error: HTTP {exc.code} {exc.reason}."
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return None, f"Could not reach {venue}."
+        except RuntimeError as exc:
+            return None, str(exc)
+
+    @app.get("/api/market-read/{coin}")
+    def market_read(coin: str):
+        coin = coin.upper()
+        no_perpetual = f"Bybit has no {coin} USDT perpetual"
+        # Four reads from two exchanges, each about a second when not cached: side by side, not in turn.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            reads = [pool.submit(attempt, *a) for a in (
+                (lambda: source.history(coin, days=LOOKBACK_MAX + 1), "Bybit",
+                 f"{no_perpetual}, so there are no past moves to compare with."),
+                (lambda: source.crowd(coin), "Bybit", f"{no_perpetual} to read."),
+                (lambda: deribit.open_interest(coin), deribit.name, f"Deribit lists no {coin} options."),
+                (lambda: deribit.vol_index(coin), deribit.name, f"Deribit has no volatility index for {coin}."),
+            )]
+            chain = load_chain(coin)
+        (past, history_problem), (crowd, crowd_problem), (held, positioning_problem), (index, index_problem) = (
+            r.result() for r in reads)
+        closes = [c.close for c in past.closes] if past else None
+        if positioning_problem:
+            positioning_problem += " Open contracts shown are Bybit's alone."
+        elif not held:
+            positioning_problem = f"Deribit lists no {coin} options, so open contracts shown are Bybit's alone."
+        if index is None and index_problem is None:
+            index_problem = "Deribit publishes a volatility index for BTC and ETH only."
+        return {
+            "coin": chain.coin,
+            "source": chain.source,
+            "as_of": chain.as_of.isoformat(),
+            "realized": realized_by_window(closes),
+            "history_problem": history_problem,
+            "vol_index": asdict(read_vol_index(index)) if index else None,
+            "vol_index_problem": index_problem,
+            "crowd": asdict(read_crowd(crowd)) if crowd else None,
+            "crowd_problem": crowd_problem,
+            "positioning_problem": positioning_problem,
+            "expiries": [asdict(read_expiry(e, chain.as_of, closes, held or [])) for e in chain.expiries],
         }
 
     @app.post("/api/analyze")

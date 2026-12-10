@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from cryptoptions import delta, price, year_fraction  # noqa: E402
 from cryptoptions.app.server import create_app  # noqa: E402
+from cryptoptions.deribit import DeribitSource  # noqa: E402
 from cryptoptions.hedging import PATHS  # noqa: E402
 from cryptoptions.market import BybitSource, DemoSource  # noqa: E402
 from cryptoptions.smile import Smile  # noqa: E402
@@ -200,6 +201,8 @@ def live_client(fake_bybit, monkeypatch):
     """The app in live mode, talking to the local fake Bybit instead of the real one."""
     url, state = fake_bybit
     monkeypatch.setattr("cryptoptions.app.server.BybitSource", lambda: BybitSource(base_url=url))
+    # Deribit's paths answer on the same fake server, so no test reaches the real Deribit either
+    monkeypatch.setattr("cryptoptions.app.server.DeribitSource", lambda: DeribitSource(base_url=url))
     return TestClient(create_app(demo=False)), state
 
 
@@ -591,3 +594,115 @@ def test_find_trades_needs_positive_prices():
     exp, _ = pick()
     r = client.post("/api/find-trades", json={"coin": "BTC", "expiry": exp.code, "low": 0, "high": 2})
     assert r.status_code == 422
+
+
+# ---- the market read ---------------------------------------------------------
+
+def test_market_read_has_a_reading_for_every_expiry():
+    chain = client.get("/api/chain/BTC").json()
+    d = client.get("/api/market-read/BTC").json()
+    assert [e["code"] for e in d["expiries"]] == [e["code"] for e in chain["expiries"]]
+    for e in d["expiries"]:
+        assert e["vol_tag"] in ("cheap", "usual", "rich")
+        assert e["skew_tag"] in ("puts", "calls", "balanced")
+        assert e["call_oi"] > 0 and e["put_oi"] > 0
+        assert e["max_pain"] in {s["strike"] for s in e["strikes"]}
+        assert [s["strike"] for s in e["strikes"]] == sorted(s["strike"] for s in e["strikes"])
+    assert set(d["realized"]) == {"7", "30", "90"}
+    assert d["vol_index"]["name"] == "DVOL" and 0 <= d["vol_index"]["percentile"] <= 100
+    assert d["crowd"]["symbol"] == "BTCUSDT" and d["crowd"]["funding_annual"] is not None
+    assert d["positioning_problem"] is None and d["crowd_problem"] is None
+
+
+def test_market_read_says_when_a_coin_has_no_volatility_index():
+    d = client.get("/api/market-read/SOL").json()
+    assert d["vol_index"] is None
+    assert "BTC and ETH only" in d["vol_index_problem"]
+
+
+def test_market_read_unknown_coin():
+    assert client.get("/api/market-read/NOPE").status_code == 404
+
+
+def fake_reads(as_of, routes, deribit_book):
+    """Add the perpetual's crowd, daily closes and Deribit to ``routes`` for the fake exchanges.
+
+    Funding every 8 hours at 0.01%, daily closes 1% apart, and ``deribit_book`` as
+    Deribit's book summary by currency.
+    """
+    ok = {"retCode": 0, "retMsg": "OK", "time": millis(as_of)}
+    today = as_of.replace(hour=0, minute=0, second=0, microsecond=0)
+    days = [today - timedelta(days=age) for age in range(92)]      # today's candle is still forming
+    routes["/v5/market/kline"] = {**ok, "result": {"list": [
+        [str(millis(d)), "1", "1", "1", str(100 * 1.01 ** -age), "0", "0"] for age, d in enumerate(days)]}}
+    settled = as_of.replace(hour=0, minute=0, second=0, microsecond=0)
+    routes["/v5/market/funding/history"] = {**ok, "result": {"list": [
+        {"fundingRate": "0.0001", "fundingRateTimestamp": str(millis(settled - timedelta(hours=8 * n)))}
+        for n in range(30)]}}
+    routes["/v5/market/account-ratio"] = {**ok, "result": {"list": [
+        {"buyRatio": "0.6", "sellRatio": "0.4", "timestamp": str(millis(d))} for d in days[:8]]}}
+    routes["/v5/market/open-interest"] = {**ok, "result": {"list": [
+        {"openInterest": "5000", "timestamp": str(millis(d))} for d in days[:8]]}}
+    routes["/public/get_book_summary_by_currency"] = lambda q: {"result": [
+        {"instrument_name": name, "open_interest": oi} for name, oi in deribit_book.get(q["currency"], [])]}
+    routes["/public/get_volatility_index_data"] = {"result": {"data": [
+        [millis(d), 1, 1, 1, 50 + age % 20] for age, d in enumerate(days * 4)]}}
+    return routes
+
+
+def test_market_read_adds_deribit_to_bybit(live_client):
+    live, state = live_client
+    as_of = FAKE_EXPIRY - timedelta(days=10.4)
+    routes = fake_market(as_of, [95_000, 100_000, 105_000], [100.0] * 2)
+    for t in routes["/v5/market/tickers"]["result"]["list"]:
+        t["openInterest"] = "10"
+    state["routes"] = fake_reads(as_of, routes, {
+        "BTC": [("BTC-20NOV26-100000-P", 50), ("BTC-27NOV26-100000-C", 99)],
+        "USDC": [("BTC_USDC-20NOV26-110000-C", 5), ("ETH_USDC-20NOV26-4000-C", 7)],
+    })
+    r = live.get("/api/market-read/BTC")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["positioning_problem"] is None and d["history_problem"] is None
+    [e] = d["expiries"]
+    assert (e["call_oi"], e["put_oi"], e["deribit_oi"]) == (35, 50, 55)
+    assert e["most_puts"] == 100_000
+    assert {s["strike"]: s["listed"] for s in e["strikes"]}[110_000] is False
+    assert e["lookback_days"] == 10
+    assert e["realized_vol"] == pytest.approx(math.sqrt(365) * math.log(1.01))
+    assert e["atm_iv"] == pytest.approx(0.5)
+    assert d["crowd"]["funding_annual"] == pytest.approx(0.0001 * 3 * 365)
+    assert d["crowd"]["long_share"] == pytest.approx(0.6)
+    assert d["vol_index"]["days"] == 365
+
+
+def test_market_read_without_deribit_shows_bybit_alone(live_client):
+    live, state = live_client
+    as_of = FAKE_EXPIRY - timedelta(days=10.4)
+    routes = fake_market(as_of, [100_000], [100.0] * 2)
+    routes["/v5/market/tickers"]["result"]["list"][0]["openInterest"] = "10"
+    routes = fake_reads(as_of, routes, {})
+    routes["/public/get_book_summary_by_currency"] = b"<html>503 Service Unavailable</html>"
+    routes["/public/get_volatility_index_data"] = {"jsonrpc": "2.0", "error": {"code": 10028, "message": "too_many_requests"}}
+    state["routes"] = routes
+    r = live.get("/api/market-read/BTC")
+    assert r.status_code == 200
+    d = r.json()
+    assert "Deribit" in d["positioning_problem"] and "Bybit's alone" in d["positioning_problem"]
+    assert d["expiries"][0]["call_oi"] == 10 and d["expiries"][0]["deribit_oi"] == 0
+    assert d["vol_index"] is None and "10028" in d["vol_index_problem"]
+    assert d["crowd"] is not None
+
+
+def test_market_read_without_a_perpetual_still_reads_the_options(live_client):
+    live, state = live_client
+    as_of = FAKE_EXPIRY - timedelta(days=10.4)
+    routes = fake_reads(as_of, fake_market(as_of, [100_000], [100.0] * 2), {})
+    no_symbol = {"retCode": 10001, "retMsg": "params error: Symbol Invalid", "result": {"list": []}}
+    for path in ("/v5/market/kline", "/v5/market/funding/history"):
+        routes[path] = no_symbol
+    state["routes"] = routes
+    d = live.get("/api/market-read/BTC").json()
+    assert d["crowd"] is None and "no BTC USDT perpetual" in d["crowd_problem"]
+    assert "no BTC USDT perpetual" in d["history_problem"]
+    assert d["expiries"][0]["atm_iv"] == pytest.approx(0.5) and d["expiries"][0]["vol_tag"] is None
