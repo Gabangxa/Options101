@@ -24,6 +24,29 @@ python3 -m cryptoptions.app      # same as options101
 
 Next time, only `cd Options101`, `source .venv/bin/activate` and `options101` are needed. Stop the app with Ctrl+C.
 
+### As a desktop app (Linux)
+
+```bash
+scripts/install-desktop.sh
+```
+
+It sets up the Python environment if there is none, then installs, in your home folder only:
+
+- **A background service**, `options101.service` (systemd, per user), that runs the app from login on http://127.0.0.1:8000 and restarts it if it crashes. It calls Bybit only while a window is open.
+- **An Options101 entry in the applications menu**, with an icon. It opens the app in its own window, using Brave, Chrome, Chromium or Edge in app mode if you have one (no tabs or address bar), or else a tab in your default browser. The window keeps its own settings, separate from your browser's.
+- **An `options101` command** that works from any folder and opens the same window. With options, such as `options101 --demo --port 8001`, it runs a copy in that terminal as before; the background app holds port 8000, so a second copy needs another port.
+
+The service starts in the repository folder, so it finds your `.env`. The command and the icon are links into the repository, so `git pull` updates them.
+
+```bash
+systemctl --user restart options101     # after a pull that changes Python code
+systemctl --user stop options101        # stop it until the next login
+journalctl --user -u options101         # its log
+scripts/install-desktop.sh --uninstall  # remove the service, menu entry, icon and command
+```
+
+With the virtual environment activated, `options101` is the app itself rather than this command, and it fails while the service holds port 8000.
+
 ## Using it
 
 1. Choose an asset at the top and an expiry date on the left.

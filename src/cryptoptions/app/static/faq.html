@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Options101: questions and answers</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -39,11 +40,21 @@
 
       <div class="faq-q" id="how-start">
         <h3>How do I start the app?</h3>
-        <p>In a terminal:</p>
+        <p>If you installed it as a desktop app, it is already running: choose <b>Options101</b> in the applications menu, or type <code>options101</code> in any terminal. Either opens it in its own window.</p>
+        <p>Otherwise, in a terminal:</p>
         <pre><code>cd Options101
 source .venv/bin/activate
 options101</code></pre>
         <p>It opens <code>http://127.0.0.1:8000</code> in your browser. Press Ctrl+C in the terminal to stop it. The first install is in the README.</p>
+      </div>
+
+      <div class="faq-q" id="desktop">
+        <h3>How do I install it as a desktop app?</h3>
+        <p>On Linux, run <code>scripts/install-desktop.sh</code> from the <code>Options101</code> folder. The app then runs in the background from login, with a menu entry, its own window and icon, and an <code>options101</code> command that works from any folder. Nothing is installed outside your home folder.</p>
+        <pre><code>systemctl --user restart options101     # after updating the code
+systemctl --user stop options101        # stop it until the next login
+journalctl --user -u options101         # its log
+scripts/install-desktop.sh --uninstall  # remove it</code></pre>
       </div>
 
       <div class="faq-q" id="not-found">
@@ -53,12 +64,12 @@ options101</code></pre>
 
       <div class="faq-q" id="port">
         <h3>It says the address is already in use.</h3>
-        <p>Another copy is probably running already: open <code>http://127.0.0.1:8000</code>. To run a second one, pick another port with <code>options101 --port 8080</code>. Add <code>--no-browser</code> if you do not want a new tab.</p>
+        <p>Another copy is probably running already, such as the desktop app in the background: open <code>http://127.0.0.1:8000</code>. To run a second one, pick another port, for example <code>options101 --demo --port 8001</code>. Add <code>--no-browser</code> if you do not want a new tab.</p>
       </div>
 
       <div class="faq-q" id="demo">
         <h3>Can I try it without live prices or without internet?</h3>
-        <p>Yes: <code>options101 --demo</code> uses made-up sample prices and sample Bybit positions, and needs no connection. The top bar says "Demo data, not live prices" with an amber dot, so you cannot mistake it for the market.</p>
+        <p>Yes: <code>options101 --demo</code> uses made-up sample prices and sample Bybit positions, and needs no connection. With the desktop app running, give the demo its own port: <code>options101 --demo --port 8001</code>. The top bar says "Demo data, not live prices" with an amber dot, so you cannot mistake it for the market.</p>
       </div>
 
       <div class="faq-q" id="fresh">

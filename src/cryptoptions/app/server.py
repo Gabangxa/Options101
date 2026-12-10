@@ -155,13 +155,14 @@ def position_from_legs(
 
 def create_app(
     demo: bool = False, account=None, account_problem: str | None = None,
-    allowed_hosts: list[str] | None = None,
+    allowed_hosts: list[str] | None = None, env_file: Path | None = None,
 ) -> FastAPI:
     """The app. ``account`` reads your Bybit positions; demo mode brings its own sample one.
 
     ``account_problem`` is why no account could be set up, such as a key without its secret,
     shown on the page in place of your positions. ``allowed_hosts`` limits the host names
-    the app answers to.
+    the app answers to. ``env_file`` is the .env file a key is read from, shown on the page
+    when there is none: started from the menu, the folder is not one you chose.
     """
     source = DemoSource() if demo else BybitSource()
     if account is None and demo:
@@ -172,6 +173,15 @@ def create_app(
         # app as if it were that site (DNS rebinding). Answering only to the names the app is
         # opened by stops that, and keeps your positions on this computer.
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+
+    @app.middleware("http")
+    async def revalidate(request, call_next):
+        # The page's files carry no lifetime of their own, so a browser may keep running an old
+        # script for a while after the app is updated and restarted. "no-cache" makes it check
+        # first, which on this computer costs nothing.
+        response = await call_next(request)
+        response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, exc: RequestValidationError):
@@ -388,7 +398,7 @@ def create_app(
         if account is None:
             if account_problem:
                 return {"connected": False, "reason": "problem", "message": account_problem}
-            return {"connected": False, "reason": "no_key"}
+            return {"connected": False, "reason": "no_key", "env_file": str(env_file) if env_file else None}
         fee_rate = fee_rate_pct / 100
         try:
             info = from_source(account.key_info, "Bybit did not describe this API key.")

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- a bought call's payoff: a fixed loss below the strike, a gain above it -->
+  <rect width="64" height="64" rx="14" fill="#172036"/>
+  <path d="M11 36H53" stroke="#4a5675" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M11 45H31L53 17" fill="none" stroke="#43c3a0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

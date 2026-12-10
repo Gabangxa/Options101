@@ -28,6 +28,9 @@ def pick(coin="BTC"):
 def test_page_and_status():
     assert client.get("/").status_code == 200
     assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/icon.svg").status_code == 200
+    # so an updated app is never shown with yesterday's script
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
     assert client.get("/api/status").json() == {"source": "demo"}
     assert "BTC" in client.get("/api/coins").json()["coins"]
 
