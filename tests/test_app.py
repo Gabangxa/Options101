@@ -335,14 +335,18 @@ def test_hedge_sim_needs_a_volatility_only_to_simulate():
 
 def test_hedge_sim_cannot_run_past_expiry():
     chain = DemoSource().chain("BTC")
-    exp = next(e for e in chain.expiries if 2.05 < e.days < 29.95 and e.days % 1 < 0.95)
+    exp = next(e for e in chain.expiries if 2.05 < e.days < 29.95)
     whole = math.floor(exp.days)
     atm = min(exp.rows, key=lambda row: abs(row.strike - exp.forward)).call
     legs = [{"symbol": atm.symbol, "side": "buy", "quantity": 1}]
     r = client.post("/api/hedge-sim", json=hedge_request(legs, days=whole + 1))
     assert r.status_code == 422
-    assert f"at most {whole} days" in r.json()["detail"]
-    assert client.post("/api/hedge-sim", json=hedge_request(legs, days=whole)).status_code == 200
+    # The server reads the clock a moment after this test did. Every demo expiry is at 08:00 UTC, so
+    # just before then that moment can take it below a whole day, and its limit is one day less.
+    limit = whole if f"at most {whole} days" in r.json()["detail"] else whole - 1
+    assert f"at most {limit} day" in r.json()["detail"]
+    assert client.post("/api/hedge-sim", json=hedge_request(legs, days=limit)).status_code == 200
+    assert client.post("/api/hedge-sim", json=hedge_request(legs, days=limit + 1)).status_code == 422
 
 
 def test_hedge_sim_moves_the_prices_at_the_volatility_it_is_given():
