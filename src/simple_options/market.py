@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from .black76 import DAYS_PER_YEAR, OptionType, greeks
+from .fetch import get_body
 from .symbols import from_millis, parse_symbol, year_fraction
 
 BYBIT_URL = "https://api.bybit.com"
@@ -300,12 +301,11 @@ class BybitSource:
 
     def _get(self, path: str, params: dict) -> dict:
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            try:
-                body = json.load(resp)
-            except ValueError as exc:   # e.g. an HTML error page from a proxy in front of Bybit
-                raise RuntimeError(f"Bybit {path} did not answer with JSON") from exc
+        raw = get_body(lambda: urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"}))
+        try:
+            body = json.loads(raw)
+        except ValueError as exc:   # e.g. an HTML error page from a proxy in front of Bybit
+            raise RuntimeError(f"Bybit {path} did not answer with JSON") from exc
         # valid JSON can still be a list or null, which has no retCode to read
         if not isinstance(body, dict):
             raise RuntimeError(f"Bybit {path} did not answer with a JSON object")

@@ -16,8 +16,10 @@ def fake_bybit():
     endpoints to answer differently; any other path gets ``state["body"]``. A route can also
     be a function of the parsed query string, for an endpoint whose answer depends on it.
     ``state["headers"]`` keeps each request's headers, in the order of ``state["requests"]``.
+    ``state["cut_off"]`` maps a URL path to how many of its next answers stop half way, as a
+    dropped connection leaves them: the full length is announced and half the bytes sent.
     """
-    state = {"body": None, "status": 200, "requests": [], "headers": [], "routes": {}}
+    state = {"body": None, "status": 200, "requests": [], "headers": [], "routes": {}, "cut_off": {}}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -35,11 +37,15 @@ def fake_bybit():
                     rows = body["result"]["list"][:int(limit[0])]
                     body = {**body, "result": {**body["result"], "list": rows}}
                 payload, kind = json.dumps(body).encode(), "application/json"
+            sent = payload
+            if state["cut_off"].get(parts.path, 0) > 0:
+                state["cut_off"][parts.path] -= 1
+                sent = payload[: len(payload) // 2]     # the connection closes after this answer
             self.send_response(state["status"])
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(payload)
+            self.wfile.write(sent)
 
         def log_message(self, *args):    # keep pytest output clean
             pass

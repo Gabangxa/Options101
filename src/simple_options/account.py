@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .black76 import implied_vol
+from .fetch import get_body, read_body
 from .market import BYBIT_URL, BybitError, DemoSource
 from .symbols import from_millis, parse_symbol, year_fraction
 
@@ -251,22 +252,25 @@ class BybitAccount:
 
     def _get(self, path: str, params: dict) -> dict:
         query = urllib.parse.urlencode(params)
-        timestamp = self._now_ms()
-        key = self._credentials.api_key
-        headers = {
-            "X-BAPI-API-KEY": key,
-            "X-BAPI-TIMESTAMP": str(timestamp),
-            "X-BAPI-RECV-WINDOW": str(RECV_WINDOW_MS),
-            "X-BAPI-SIGN": sign(self._credentials.api_secret, timestamp, key, RECV_WINDOW_MS, query),
-            "User-Agent": "simple-options/0.2",
-        }
-        req = urllib.request.Request(f"{self.base_url}{path}?{query}", headers=headers)
+
+        def signed_request() -> urllib.request.Request:
+            # signed for each try, so a second try after a cut-off answer carries a current timestamp
+            timestamp = self._now_ms()
+            key = self._credentials.api_key
+            headers = {
+                "X-BAPI-API-KEY": key,
+                "X-BAPI-TIMESTAMP": str(timestamp),
+                "X-BAPI-RECV-WINDOW": str(RECV_WINDOW_MS),
+                "X-BAPI-SIGN": sign(self._credentials.api_secret, timestamp, key, RECV_WINDOW_MS, query),
+                "User-Agent": "simple-options/0.2",
+            }
+            return urllib.request.Request(f"{self.base_url}{path}?{query}", headers=headers)
+
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read()
+            raw = get_body(signed_request)
         except urllib.error.HTTPError as exc:
             # Bybit sends some refusals of a key as an HTTP error with Bybit's own JSON body
-            raw = exc.read()
+            raw = read_body(exc)
             if exc.code == 401 and not raw.strip():
                 raise AccountError("Bybit did not accept this API key (HTTP 401). Check BYBIT_API_KEY and "
                                    "BYBIT_API_SECRET.") from exc

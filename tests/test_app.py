@@ -1,6 +1,7 @@
 import json
 import math
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -706,3 +707,36 @@ def test_market_read_without_a_perpetual_still_reads_the_options(live_client):
     assert d["crowd"] is None and "no BTC USDT perpetual" in d["crowd_problem"]
     assert "no BTC USDT perpetual" in d["history_problem"]
     assert d["expiries"][0]["atm_iv"] == pytest.approx(0.5) and d["expiries"][0]["vol_tag"] is None
+
+
+# ---- answers the exchange cuts off part way ------------------------------------
+
+def test_an_answer_cut_off_once_is_asked_for_again(live_client):
+    live, state = live_client
+    state["routes"] = fake_market(FAKE_EXPIRY - timedelta(days=10.4), [100_000], [100.0] * 2)
+    state["cut_off"]["/v5/market/tickers"] = 1
+    r = live.get("/api/chain/BTC")
+    assert r.status_code == 200 and r.json()["expiries"]
+    assert sum(urlsplit(p).path == "/v5/market/tickers" for p in state["requests"]) == 2
+
+
+def test_bybit_cutting_off_every_answer_reads_as_unreachable(live_client):
+    live, state = live_client
+    state["routes"] = fake_market(FAKE_EXPIRY - timedelta(days=10.4), [100_000], [100.0] * 2)
+    state["cut_off"]["/v5/market/tickers"] = 99
+    r = live.get("/api/chain/BTC")
+    assert r.status_code == 503 and "Could not reach Bybit" in r.json()["detail"]
+
+
+def test_deribit_cutting_off_every_answer_leaves_bybits_open_contracts(live_client):
+    live, state = live_client
+    as_of = FAKE_EXPIRY - timedelta(days=10.4)
+    routes = fake_market(as_of, [100_000], [100.0] * 2)
+    routes["/v5/market/tickers"]["result"]["list"][0]["openInterest"] = "10"
+    state["routes"] = fake_reads(as_of, routes, {"BTC": [("BTC-20NOV26-100000-C", 50)]})
+    state["cut_off"]["/public/get_book_summary_by_currency"] = 99
+    r = live.get("/api/market-read/BTC")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["positioning_problem"].startswith("Could not reach Deribit.")
+    assert d["expiries"][0]["call_oi"] == 10 and d["expiries"][0]["deribit_oi"] == 0

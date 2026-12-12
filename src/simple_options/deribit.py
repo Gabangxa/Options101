@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 from .black76 import OptionType
+from .fetch import get_body
 from .market import _DEMO_MARKETS, DEMO_OPEN_INTEREST_USD, DemoSource, demo_open_interest
 from .symbols import _MONTHS
 
@@ -109,12 +110,11 @@ class DeribitSource:
 
     def _get(self, method: str, params: dict):
         url = f"{self.base_url}/public/{method}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            try:
-                body = json.load(resp)
-            except ValueError as exc:
-                raise DeribitError(f"Deribit {method} did not answer with JSON") from exc
+        raw = get_body(lambda: urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"}))
+        try:
+            body = json.loads(raw)
+        except ValueError as exc:
+            raise DeribitError(f"Deribit {method} did not answer with JSON") from exc
         if not isinstance(body, dict):
             raise DeribitError(f"Deribit {method} did not answer with a JSON object")
         if "error" in body:

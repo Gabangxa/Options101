@@ -285,6 +285,27 @@ def test_an_unauthorised_answer_without_a_body_still_reads_as_advice(account):
         acct.key_info()
 
 
+def test_a_cut_off_answer_is_asked_for_again_with_a_fresh_signature(fake_bybit):
+    url, state = fake_bybit
+    ticks = []
+
+    def clock():     # a second later on every reading, so each signature has its own timestamp
+        ticks.append(None)
+        return NOW.timestamp() + len(ticks)
+
+    acct = BybitAccount(Credentials(KEY, SECRET), base_url=url, clock=clock)
+    state["routes"]["/v5/user/query-api"] = key_info()
+    state["cut_off"]["/v5/user/query-api"] = 1
+    assert acct.key_info().read_only
+    assert len(state["requests"]) == 2
+    stamps = [h["X-BAPI-TIMESTAMP"] for h in state["headers"]]
+    assert stamps[0] != stamps[1]
+    for path, headers in zip(state["requests"], state["headers"]):
+        window = int(headers["X-BAPI-RECV-WINDOW"])
+        assert headers["X-BAPI-SIGN"] == sign(SECRET, int(headers["X-BAPI-TIMESTAMP"]), KEY, window,
+                                              urlsplit(path).query)
+
+
 # ---------------------------------------------------------------------------
 # the /api/account endpoint
 
@@ -427,3 +448,11 @@ def test_a_position_too_large_for_the_builder_is_shown_but_not_viewable(live_acc
     group = client.get("/api/account").json()["groups"][0]
     assert group["legs"][0]["priced"] and group["view"]["ok"] is False
     assert "10,000" in group["view"]["reason"]
+
+
+def test_positions_bybit_keeps_cutting_off_read_as_unreachable(live_account):
+    client, state = live_account
+    state["routes"]["/v5/position/list"] = ok({"list": [], "nextPageCursor": ""})
+    state["cut_off"]["/v5/position/list"] = 99
+    r = client.get("/api/account")
+    assert r.status_code == 503 and "Could not reach Bybit" in r.json()["detail"]
