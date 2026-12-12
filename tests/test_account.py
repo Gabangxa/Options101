@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -292,9 +291,8 @@ def test_an_unauthorised_answer_without_a_body_still_reads_as_advice(account):
 
 def test_without_a_key_the_panel_says_how_to_connect(fake_bybit):
     url, state = fake_bybit
-    data = TestClient(create_app(demo=False, env_file=Path("/home/me/simple-options/.env"))).get("/api/account").json()
-    assert data["connected"] is False and data["reason"] == "no_key"
-    assert data["env_file"] == "/home/me/simple-options/.env"     # where to put a key
+    data = TestClient(create_app(demo=False)).get("/api/account").json()
+    assert data == {"connected": False, "reason": "no_key"}     # the page says where the key goes, no path
     assert state["requests"] == []
 
 

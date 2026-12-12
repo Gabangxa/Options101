@@ -158,14 +158,13 @@ def position_from_legs(
 
 def create_app(
     demo: bool = False, account=None, account_problem: str | None = None,
-    allowed_hosts: list[str] | None = None, env_file: Path | None = None,
+    allowed_hosts: list[str] | None = None,
 ) -> FastAPI:
     """The app. ``account`` reads your Bybit positions; demo mode brings its own sample one.
 
     ``account_problem`` is why no account could be set up, such as a key without its secret,
     shown on the page in place of your positions. ``allowed_hosts`` limits the host names
-    the app answers to. ``env_file`` is the .env file a key is read from, shown on the page
-    when there is none: started from the menu, the folder is not one you chose.
+    the app answers to.
     """
     source = DemoSource() if demo else BybitSource()
     # read only, for the market read: where traders hold options, and the implied volatility index
@@ -453,7 +452,8 @@ def create_app(
         if account is None:
             if account_problem:
                 return {"connected": False, "reason": "problem", "message": account_problem}
-            return {"connected": False, "reason": "no_key", "env_file": str(env_file) if env_file else None}
+            # no file path here: the page names the folder in words, so no local path leaves the server
+            return {"connected": False, "reason": "no_key"}
         fee_rate = fee_rate_pct / 100
         try:
             info = from_source(account.key_info, "Bybit did not describe this API key.")

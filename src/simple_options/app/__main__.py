@@ -52,7 +52,7 @@ def main() -> None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     loopback = args.host in ("127.0.0.1", "localhost")
     app = create_app(demo=args.demo, account=account, account_problem=problem,
-                     allowed_hosts=["127.0.0.1", "localhost"] if loopback else None, env_file=env_file)
+                     allowed_hosts=["127.0.0.1", "localhost"] if loopback else None)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 

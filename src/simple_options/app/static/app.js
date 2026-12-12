@@ -1645,8 +1645,8 @@ function notConnected(data) {
     el("p", {}, "Connect your Bybit account to see the options you hold, valued after fees, with the price and implied volatility when you opened each one."),
     el("ol", { class: "steps" },
       el("li", {}, "On Bybit, open API management and create a system-generated key with ", el("strong", {}, "Read-only"), " permission."),
-      el("li", {}, ...(data.env_file ? ["Put it in ", el("code", {}, data.env_file), ":"]
-        : ["Put it in a file named ", el("code", {}, ".env"), " in the folder you start Simple Options from:"]),
+      el("li", {}, "Put it in a file named ", el("code", {}, ".env"),
+        " in the simple-options folder you cloned, which is where the app starts:",
         el("pre", {}, "BYBIT_API_KEY=your key\nBYBIT_API_SECRET=your secret")),
       el("li", {}, "Restart Simple Options. If it runs in the background as a desktop app: ",
         el("code", {}, "systemctl --user restart simple-options"))),
