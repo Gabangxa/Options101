@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Keeps the pinned actions in the workflows current. Python packages get security updates
+  # through Dependabot alerts.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
