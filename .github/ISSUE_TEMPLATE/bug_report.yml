@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in Simple Options is wrong or broken.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Never paste an API key or secret here. For a security problem, use a private report instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the app with simple-options --demo
+        2. Choose BTC, then the 26 Mar expiry
+        3. ...
+  - type: dropdown
+    id: data
+    attributes:
+      label: Data
+      options:
+        - Live Bybit prices
+        - Demo data (--demo)
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you run, from `git rev-parse --short HEAD`.
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: From the page, the terminal, or `journalctl --user -u simple-options`. Check it holds no key or secret.
+      render: text

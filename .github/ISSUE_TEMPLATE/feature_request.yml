@@ -1,0 +1,23 @@
+name: Idea or improvement
+description: Something Simple Options could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The question you want the app to answer, or the step that is harder than it should be.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you picture it working. Rough is fine.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Ground rules
+      options:
+        - label: This keeps the app read-only, with no orders placed, changed or cancelled.
+          required: true

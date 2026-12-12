@@ -171,7 +171,9 @@ python3 scripts/validate_bybit.py --coins BTC ETH --csv misses.csv --save-raw ra
 
 It prices every listed option with Bybit's own mark IV and checks that the result is within one tick of Bybit's mark price, and that the Greeks agree. It prints `PASS` or `FAIL`, plus a `UNITS?` line if a Greek differs by a fixed factor such as 100 or 365.
 
-## Development
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules (the app only reads, keys stay on your computer, tests never touch the network), how to set up and run the tests, and how pull requests are reviewed. Report security problems privately, as [SECURITY.md](SECURITY.md) explains. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ```bash
 pip install -e ".[dev]"
@@ -186,3 +188,7 @@ pytest
 - Saved and compared scenarios
 
 This is a learning and analysis tool, not trading advice. Check every number against Bybit before you trade.
+
+## Licence
+
+Apache License 2.0: see [LICENSE](LICENSE). It comes with no warranty, and contributions are accepted under the same licence.
