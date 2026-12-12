@@ -1,4 +1,4 @@
-# Options101
+# Simple Options
 
 A personal options desk for buying crypto options on Bybit: an option chain with live prices, a position builder, and a what-if tool that shows how price, time and volatility change the result. Positions are long premium only (single calls and puts, straddles, strangles and debit spreads), so the most a position itself can lose is the premium you paid plus Bybit's fees. (Hedging it with the perpetual future, which the optional hedge simulator explores, can lose more.)
 
@@ -7,22 +7,22 @@ A personal options desk for buying crypto options on Bybit: an option chain with
 You need Python 3.11 or newer. On Ubuntu and Debian, use `python3`.
 
 ```bash
-git clone https://github.com/Gabangxa/Options101 && cd Options101
+git clone https://github.com/Gabangxa/simple-options && cd simple-options
 python3 -m venv .venv            # if this fails: sudo apt install python3-venv
 source .venv/bin/activate
 pip install -e ".[app]"
-options101                       # live Bybit prices; opens http://127.0.0.1:8000
+simple-options                   # live Bybit prices; opens http://127.0.0.1:8000
 ```
 
 Other ways to start it:
 
 ```bash
-options101 --demo                # sample prices, works offline
-options101 --port 8080 --no-browser
-python3 -m cryptoptions.app      # same as options101
+simple-options --demo            # sample prices, works offline
+simple-options --port 8080 --no-browser
+python3 -m simple_options.app    # same as simple-options
 ```
 
-Next time, only `cd Options101`, `source .venv/bin/activate` and `options101` are needed. Stop the app with Ctrl+C.
+Next time, only `cd simple-options`, `source .venv/bin/activate` and `simple-options` are needed. Stop the app with Ctrl+C.
 
 ### As a desktop app (Linux)
 
@@ -32,20 +32,20 @@ scripts/install-desktop.sh
 
 It sets up the Python environment if there is none, then installs, in your home folder only:
 
-- **A background service**, `options101.service` (systemd, per user), that runs the app from login on http://127.0.0.1:8000 and restarts it if it crashes. It calls Bybit only while a window is open.
-- **An Options101 entry in the applications menu**, with an icon. It opens the app in its own window, using Brave, Chrome, Chromium or Edge in app mode if you have one (no tabs or address bar), or else a tab in your default browser. The window keeps its own settings, separate from your browser's.
-- **An `options101` command** that works from any folder and opens the same window. With options, such as `options101 --demo --port 8001`, it runs a copy in that terminal as before; the background app holds port 8000, so a second copy needs another port.
+- **A background service**, `simple-options.service` (systemd, per user), that runs the app from login on http://127.0.0.1:8000 and restarts it if it crashes. It calls Bybit only while a window is open.
+- **A Simple Options entry in the applications menu**, with an icon. It opens the app in its own window, using Brave, Chrome, Chromium or Edge in app mode if you have one (no tabs or address bar), or else a tab in your default browser. The window keeps its own settings, separate from your browser's.
+- **A `simple-options` command** that works from any folder and opens the same window. With options, such as `simple-options --demo --port 8001`, it runs a copy in that terminal as before; the background app holds port 8000, so a second copy needs another port.
 
 The service starts in the repository folder, so it finds your `.env`. The command and the icon are links into the repository, so `git pull` updates them.
 
 ```bash
-systemctl --user restart options101     # after a pull that changes Python code
-systemctl --user stop options101        # stop it until the next login
-journalctl --user -u options101         # its log
+systemctl --user restart simple-options # after a pull that changes Python code
+systemctl --user stop simple-options    # stop it until the next login
+journalctl --user -u simple-options     # its log
 scripts/install-desktop.sh --uninstall  # remove the service, menu entry, icon and command
 ```
 
-With the virtual environment activated, `options101` is the app itself rather than this command, and it fails while the service holds port 8000.
+With the virtual environment activated, `simple-options` is the app itself rather than this command, and it fails while the service holds port 8000.
 
 ## Using it
 
@@ -70,7 +70,7 @@ Under the forward price, four readings for the chosen expiry. Each shows a word 
 - **Open contracts**: where traders hold options on that date, on Bybit and Deribit together. Each strike in the chain carries a bar of its open calls and puts, and the strikes with the most calls, the most puts and max pain (the settlement price at which those options would pay their holders the least) are labelled.
 - **Perpetual**: funding, the share of accounts net long, and open interest on the coin's USDT perpetual over the past week.
 
-None of it is a forecast, and none of it changes a price or a result elsewhere in the app. Deribit holds most of the crypto option market (about twelve times Bybit's open BTC contracts in December 2026), so its open contracts are added to Bybit's; for coins it does not list, such as XAUT, MNT and DOGE, the counts are Bybit's alone. Deribit is read through its public API with no key or account, and Options101 never trades there. The read refreshes every minute.
+None of it is a forecast, and none of it changes a price or a result elsewhere in the app. Deribit holds most of the crypto option market (about twelve times Bybit's open BTC contracts in December 2026), so its open contracts are added to Bybit's; for coins it does not list, such as XAUT, MNT and DOGE, the counts are Bybit's alone. Deribit is read through its public API with no key or account, and Simple Options never trades there. The read refreshes every minute.
 
 ### The volatility skew
 
@@ -132,7 +132,7 @@ Environment variables with the same names work too, and take precedence. `.env` 
 - Bybit keys that are not bound to an IP address expire, typically after about three months. The panel shows the expiry date and warns two weeks ahead.
 - The app answers only to `127.0.0.1` and `localhost`, so another website cannot read your positions through your browser.
 
-`options101 --demo` shows sample positions instead.
+`simple-options --demo` shows sample positions instead.
 
 ### Fees
 
@@ -147,19 +147,19 @@ Every result (what you pay, the most you can lose and gain, break-evens, charts,
 
 | Module | Does |
 | --- | --- |
-| `cryptoptions.black76` | Black-76 price on the forward, Greeks, implied vol solver |
-| `cryptoptions.symbols` | Parses Bybit option symbols, time to the 08:00 UTC expiry |
-| `cryptoptions.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
-| `cryptoptions.smile` | Each expiry's volatility skew: IV between strikes, how IV moves with the price, and the chance the price ends above a level |
-| `cryptoptions.finder` | Trade finder: ranks long-premium trades in one expiry for a price range you expect |
-| `cryptoptions.market` | Live chains, daily and hourly closes, and the perpetual's funding, long/short ratio and open interest from Bybit's public API (no key needed), and demo data |
-| `cryptoptions.deribit` | Open contracts per option and the DVOL volatility index from Deribit's public API (read only, no key), and demo data |
-| `cryptoptions.marketread` | The market read: volatility against past moves, skew, open contracts and max pain per expiry, and the perpetual's crowd |
-| `cryptoptions.account` | Your open option positions, read from Bybit with a read-only key, and how each was opened |
-| `cryptoptions.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
-| `cryptoptions.hedging` | Optional hedge simulator: delta-hedging a position with the perpetual along simulated or past hourly paths, after fees and funding |
-| `cryptoptions.app` | FastAPI server and web page |
-| `cryptoptions.validation` and `scripts/validate_bybit.py` | Checks the core's prices and Greeks against Bybit's marks |
+| `simple_options.black76` | Black-76 price on the forward, Greeks, implied vol solver |
+| `simple_options.symbols` | Parses Bybit option symbols, time to the 08:00 UTC expiry |
+| `simple_options.position` | Positions of legs, the long-premium rule, P&L grids, break-evens, probability of profit |
+| `simple_options.smile` | Each expiry's volatility skew: IV between strikes, how IV moves with the price, and the chance the price ends above a level |
+| `simple_options.finder` | Trade finder: ranks long-premium trades in one expiry for a price range you expect |
+| `simple_options.market` | Live chains, daily and hourly closes, and the perpetual's funding, long/short ratio and open interest from Bybit's public API (no key needed), and demo data |
+| `simple_options.deribit` | Open contracts per option and the DVOL volatility index from Deribit's public API (read only, no key), and demo data |
+| `simple_options.marketread` | The market read: volatility against past moves, skew, open contracts and max pain per expiry, and the perpetual's crowd |
+| `simple_options.account` | Your open option positions, read from Bybit with a read-only key, and how each was opened |
+| `simple_options.gamma` | Optional gamma-trading analysis: break-even daily move, realized volatility from daily closes |
+| `simple_options.hedging` | Optional hedge simulator: delta-hedging a position with the perpetual along simulated or past hourly paths, after fees and funding |
+| `simple_options.app` | FastAPI server and web page |
+| `simple_options.validation` and `scripts/validate_bybit.py` | Checks the core's prices and Greeks against Bybit's marks |
 
 Units, chosen to match Bybit: prices in USDT, volatility as a decimal, time on a 365-day calendar, vega per volatility point, theta per calendar day.
 

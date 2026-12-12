@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Options101: questions and answers</title>
+  <title>Simple Options: questions and answers</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,14 +15,14 @@
 </head>
 <body>
   <header class="bar">
-    <a class="brand" href="/">Options101</a>
+    <a class="brand" href="/">Simple Options</a>
     <a class="bar-link" href="/">Back to the desk</a>
   </header>
 
   <main class="faq-page">
     <div class="faq-intro">
       <h1>Frequently asked questions</h1>
-      <p>How to use Options101, what its numbers mean and where they stop. It is a learning and analysis tool, not trading advice: check every number on Bybit before you trade.</p>
+      <p>How to use Simple Options, what its numbers mean and where they stop. It is a learning and analysis tool, not trading advice: check every number on Bybit before you trade.</p>
       <nav class="faq-toc" aria-label="Sections">
         <a href="#start">Getting started</a>
         <a href="#build">Building a position</a>
@@ -41,36 +41,36 @@
 
       <div class="faq-q" id="how-start">
         <h3>How do I start the app?</h3>
-        <p>If you installed it as a desktop app, it is already running: choose <b>Options101</b> in the applications menu, or type <code>options101</code> in any terminal. Either opens it in its own window.</p>
+        <p>If you installed it as a desktop app, it is already running: choose <b>Simple Options</b> in the applications menu, or type <code>simple-options</code> in any terminal. Either opens it in its own window.</p>
         <p>Otherwise, in a terminal:</p>
-        <pre><code>cd Options101
+        <pre><code>cd simple-options
 source .venv/bin/activate
-options101</code></pre>
+simple-options</code></pre>
         <p>It opens <code>http://127.0.0.1:8000</code> in your browser. Press Ctrl+C in the terminal to stop it. The first install is in the README.</p>
       </div>
 
       <div class="faq-q" id="desktop">
         <h3>How do I install it as a desktop app?</h3>
-        <p>On Linux, run <code>scripts/install-desktop.sh</code> from the <code>Options101</code> folder. The app then runs in the background from login, with a menu entry, its own window and icon, and an <code>options101</code> command that works from any folder. Nothing is installed outside your home folder.</p>
-        <pre><code>systemctl --user restart options101     # after updating the code
-systemctl --user stop options101        # stop it until the next login
-journalctl --user -u options101         # its log
+        <p>On Linux, run <code>scripts/install-desktop.sh</code> from the <code>simple-options</code> folder. The app then runs in the background from login, with a menu entry, its own window and icon, and an <code>simple-options</code> command that works from any folder. Nothing is installed outside your home folder.</p>
+        <pre><code>systemctl --user restart simple-options # after updating the code
+systemctl --user stop simple-options    # stop it until the next login
+journalctl --user -u simple-options     # its log
 scripts/install-desktop.sh --uninstall  # remove it</code></pre>
       </div>
 
       <div class="faq-q" id="not-found">
-        <h3>The terminal says "options101: command not found".</h3>
-        <p>The app's Python environment is not switched on in that terminal. Run <code>source .venv/bin/activate</code> from the <code>Options101</code> folder first, or start it with <code>.venv/bin/options101</code>. If <code>.venv</code> does not exist yet, follow the install steps in the README.</p>
+        <h3>The terminal says "simple-options: command not found".</h3>
+        <p>The app's Python environment is not switched on in that terminal. Run <code>source .venv/bin/activate</code> from the <code>simple-options</code> folder first, or start it with <code>.venv/bin/simple-options</code>. If <code>.venv</code> does not exist yet, follow the install steps in the README.</p>
       </div>
 
       <div class="faq-q" id="port">
         <h3>It says the address is already in use.</h3>
-        <p>Another copy is probably running already, such as the desktop app in the background: open <code>http://127.0.0.1:8000</code>. To run a second one, pick another port, for example <code>options101 --demo --port 8001</code>. Add <code>--no-browser</code> if you do not want a new tab.</p>
+        <p>Another copy is probably running already, such as the desktop app in the background: open <code>http://127.0.0.1:8000</code>. To run a second one, pick another port, for example <code>simple-options --demo --port 8001</code>. Add <code>--no-browser</code> if you do not want a new tab.</p>
       </div>
 
       <div class="faq-q" id="demo">
         <h3>Can I try it without live prices or without internet?</h3>
-        <p>Yes: <code>options101 --demo</code> uses made-up sample prices and sample Bybit positions, and needs no connection. With the desktop app running, give the demo its own port: <code>options101 --demo --port 8001</code>. The top bar says "Demo data, not live prices" with an amber dot, so you cannot mistake it for the market.</p>
+        <p>Yes: <code>simple-options --demo</code> uses made-up sample prices and sample Bybit positions, and needs no connection. With the desktop app running, give the demo its own port: <code>simple-options --demo --port 8001</code>. The top bar says "Demo data, not live prices" with an amber dot, so you cannot mistake it for the market.</p>
       </div>
 
       <div class="faq-q" id="fresh">
@@ -80,7 +80,7 @@ scripts/install-desktop.sh --uninstall  # remove it</code></pre>
 
       <div class="faq-q" id="trades">
         <h3>Does it place trades?</h3>
-        <p>No. Options101 reads public prices, and your positions if you give it a read-only key. It cannot place, change or cancel an order. You trade on Bybit.</p>
+        <p>No. Simple Options reads public prices, and your positions if you give it a read-only key. It cannot place, change or cancel an order. You trade on Bybit.</p>
       </div>
 
       <div class="faq-q" id="saved">
@@ -109,7 +109,7 @@ scripts/install-desktop.sh --uninstall  # remove it</code></pre>
 
       <div class="faq-q" id="sell">
         <h3>Why can't I sell an option on its own?</h3>
-        <p>A sold option on its own can lose far more than it brings in, and Options101 only allows positions whose loss is capped at what you paid. Click a <b>bid</b> to sell as part of a spread, where a bought option of the same type covers it. If a position breaks the rule, the app says why, for example "More calls are sold than bought, so the loss is unlimited if the price rises."</p>
+        <p>A sold option on its own can lose far more than it brings in, and Simple Options only allows positions whose loss is capped at what you paid. Click a <b>bid</b> to sell as part of a spread, where a bought option of the same type covers it. If a position breaks the rule, the app says why, for example "More calls are sold than bought, so the loss is unlimited if the price rises."</p>
       </div>
 
       <div class="faq-q" id="locked">
@@ -199,8 +199,8 @@ scripts/install-desktop.sh --uninstall  # remove it</code></pre>
       </div>
 
       <div class="faq-q" id="market-deribit">
-        <h3>Why does Options101 read Deribit?</h3>
-        <p>Deribit holds most of the crypto option market: about twelve times Bybit's open BTC contracts in December 2026. Counting only Bybit's would miss where most traders are positioned. Options101 reads Deribit's public data with no key or account and never trades there. For a coin Deribit does not list, such as XAUT, MNT or DOGE, the counts are Bybit's alone, and the details say so.</p>
+        <h3>Why does Simple Options read Deribit?</h3>
+        <p>Deribit holds most of the crypto option market: about twelve times Bybit's open BTC contracts in December 2026. Counting only Bybit's would miss where most traders are positioned. Simple Options reads Deribit's public data with no key or account and never trades there. For a coin Deribit does not list, such as XAUT, MNT or DOGE, the counts are Bybit's alone, and the details say so.</p>
       </div>
 
       <div class="faq-q" id="market-crowd">
@@ -315,7 +315,7 @@ BYBIT_API_SECRET=your secret</code></pre></li>
 
       <div class="faq-q" id="pnl-differs">
         <h3>Why is my profit different from Bybit's?</h3>
-        <p>Options101 shows it after fees: the fees you paid to open, and the fee to close at your fee rate. Bybit's own figure, before fees, is shown under it.</p>
+        <p>Simple Options shows it after fees: the fees you paid to open, and the fee to close at your fee rate. Bybit's own figure, before fees, is shown under it.</p>
       </div>
 
       <div class="faq-q" id="view-held">

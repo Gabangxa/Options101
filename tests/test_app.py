@@ -9,12 +9,12 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from cryptoptions import delta, price, year_fraction  # noqa: E402
-from cryptoptions.app.server import create_app  # noqa: E402
-from cryptoptions.deribit import DeribitSource  # noqa: E402
-from cryptoptions.hedging import PATHS  # noqa: E402
-from cryptoptions.market import BybitSource, DemoSource  # noqa: E402
-from cryptoptions.smile import Smile  # noqa: E402
+from simple_options import delta, price, year_fraction  # noqa: E402
+from simple_options.app.server import create_app  # noqa: E402
+from simple_options.deribit import DeribitSource  # noqa: E402
+from simple_options.hedging import PATHS  # noqa: E402
+from simple_options.market import BybitSource, DemoSource  # noqa: E402
+from simple_options.smile import Smile  # noqa: E402
 
 client = TestClient(create_app(demo=True))
 
@@ -200,9 +200,9 @@ def test_history_unknown_coin():
 def live_client(fake_bybit, monkeypatch):
     """The app in live mode, talking to the local fake Bybit instead of the real one."""
     url, state = fake_bybit
-    monkeypatch.setattr("cryptoptions.app.server.BybitSource", lambda: BybitSource(base_url=url))
+    monkeypatch.setattr("simple_options.app.server.BybitSource", lambda: BybitSource(base_url=url))
     # Deribit's paths answer on the same fake server, so no test reaches the real Deribit either
-    monkeypatch.setattr("cryptoptions.app.server.DeribitSource", lambda: DeribitSource(base_url=url))
+    monkeypatch.setattr("simple_options.app.server.DeribitSource", lambda: DeribitSource(base_url=url))
     return TestClient(create_app(demo=False)), state
 
 

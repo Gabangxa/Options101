@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, greeks, year_fraction
-from cryptoptions.finder import KINDS, Z80, View, find_trades
-from cryptoptions.market import DemoSource, build_chain
-from cryptoptions.position import FeeSchedule, Leg, Position
-from cryptoptions.smile import Smile
+from simple_options import OptionType, greeks, year_fraction
+from simple_options.finder import KINDS, Z80, View, find_trades
+from simple_options.market import DemoSource, build_chain
+from simple_options.position import FeeSchedule, Leg, Position
+from simple_options.smile import Smile
 
 NOW = datetime(2026, 12, 7, 8, 30, tzinfo=timezone.utc)
 EXPIRY = datetime(2027, 1, 29, 8, tzinfo=timezone.utc)     # a Friday

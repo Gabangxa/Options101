@@ -27,14 +27,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from cryptoptions.validation import Report, compare  # noqa: E402
+from simple_options.validation import Report, compare  # noqa: E402
 
 BASE_URL = "https://api.bybit.com"
 
 
 def get(path: str, params: dict) -> dict:
     url = f"{BASE_URL}{path}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "cryptoptions-validate/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "simple-options-validate/0.1"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         body = json.load(resp)
     if body.get("retCode") != 0:

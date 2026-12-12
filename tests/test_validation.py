@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from cryptoptions import greeks, parse_symbol, year_fraction
-from cryptoptions.validation import compare
+from simple_options import greeks, parse_symbol, year_fraction
+from simple_options.validation import compare
 
 NOW = datetime(2026, 10, 23, 12, tzinfo=timezone.utc)
 NOW_MS = int(NOW.timestamp() * 1000)

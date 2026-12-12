@@ -300,7 +300,7 @@ class BybitSource:
 
     def _get(self, path: str, params: dict) -> dict:
         url = f"{self.base_url}{path}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "options101/0.2"})
+        req = urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             try:
                 body = json.load(resp)

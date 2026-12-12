@@ -52,7 +52,7 @@ _KEY_ERRORS = {
     10004: "Bybit rejected the request's signature. Check that BYBIT_API_SECRET belongs to this key.",
     10005: "This API key is not allowed to read your positions. Check its permissions on Bybit.",
     10010: "This API key only works from other IP addresses than this computer's.",
-    33004: "This API key has expired. Create a new read-only key on Bybit and restart Options101.",
+    33004: "This API key has expired. Create a new read-only key on Bybit and restart Simple Options.",
 }
 
 
@@ -106,7 +106,7 @@ def find_credentials(environ: Mapping[str, str], env_file: Path | None) -> Crede
         return None
     if not key or not secret:
         missing = ENV_SECRET if key else ENV_KEY
-        raise AccountError(f"{missing} is not set. Options101 needs both the API key and its secret.")
+        raise AccountError(f"{missing} is not set. Simple Options needs both the API key and its secret.")
     return Credentials(key, secret)
 
 
@@ -258,7 +258,7 @@ class BybitAccount:
             "X-BAPI-TIMESTAMP": str(timestamp),
             "X-BAPI-RECV-WINDOW": str(RECV_WINDOW_MS),
             "X-BAPI-SIGN": sign(self._credentials.api_secret, timestamp, key, RECV_WINDOW_MS, query),
-            "User-Agent": "options101/0.2",
+            "User-Agent": "simple-options/0.2",
         }
         req = urllib.request.Request(f"{self.base_url}{path}?{query}", headers=headers)
         try:

@@ -1001,7 +1001,7 @@ function drawGamma() {
   const g = a.gamma_trading;
   if (!g) {
     // the page is served fresh from disk, so it can be newer than a server started earlier
-    readout.replaceChildren("Restart Options101 to see gamma trading: the server running now is older than this page.");
+    readout.replaceChildren("Restart Simple Options to see gamma trading: the server running now is older than this page.");
     past.replaceChildren();
     return;
   }
@@ -1219,7 +1219,7 @@ async function runHedge() {
     if (seq !== hedgeSeq) return;
     // the page is served fresh from disk, so it can be newer than a server started earlier
     const old = e.message === "Not Found";
-    const message = old ? "Restart Options101 to use the simulator: the server running now is older than this page." : e.message;
+    const message = old ? "Restart Simple Options to use the simulator: the server running now is older than this page." : e.message;
     state.hedge.running = false;
     state.hedge.error = { message, retry: !old };
     $("hedge-status").textContent = `The simulation did not run: ${message}`;
@@ -1601,7 +1601,7 @@ async function loadAccount() {
     const old = e.message === "Not Found";
     // the last numbers stay on screen, with the reason they are not updating
     state.account = { data: state.account.data,
-      error: old ? "Restart Options101 to see your Bybit positions: the server running now is older than this page." : e.message };
+      error: old ? "Restart Simple Options to see your Bybit positions: the server running now is older than this page." : e.message };
   }
   // prices move, so values do too; a missing or refused key is only checked again on restart
   if (state.account.error || state.account.data?.connected) accountTimer = setTimeout(loadAccount, REFRESH_MS);
@@ -1639,25 +1639,25 @@ function notConnected(data) {
   if (data.reason !== "no_key") {
     return el("div", { class: "book-empty" },
       el("p", { class: "error" }, data.message),
-      el("p", { class: "sub" }, "Restart Options101 once it is fixed."));
+      el("p", { class: "sub" }, "Restart Simple Options once it is fixed."));
   }
   return el("div", { class: "book-empty" },
     el("p", {}, "Connect your Bybit account to see the options you hold, valued after fees, with the price and implied volatility when you opened each one."),
     el("ol", { class: "steps" },
       el("li", {}, "On Bybit, open API management and create a system-generated key with ", el("strong", {}, "Read-only"), " permission."),
       el("li", {}, ...(data.env_file ? ["Put it in ", el("code", {}, data.env_file), ":"]
-        : ["Put it in a file named ", el("code", {}, ".env"), " in the folder you start Options101 from:"]),
+        : ["Put it in a file named ", el("code", {}, ".env"), " in the folder you start Simple Options from:"]),
         el("pre", {}, "BYBIT_API_KEY=your key\nBYBIT_API_SECRET=your secret")),
-      el("li", {}, "Restart Options101. If it runs in the background as a desktop app: ",
-        el("code", {}, "systemctl --user restart options101"))),
+      el("li", {}, "Restart Simple Options. If it runs in the background as a desktop app: ",
+        el("code", {}, "systemctl --user restart simple-options"))),
     el("p", { class: "foot" }, "The secret stays on this computer: each request carries a signature made from it, not the secret. ",
-      "Options101 only reads, and it refuses a key that is allowed to trade."));
+      "Simple Options only reads, and it refuses a key that is allowed to trade."));
 }
 
 function keyLine(data) {
   const fee = ` Value now is what closing at Bybit's marks would bring, less fees to close at ${data.fee_rate_pct}%.`;
   if (data.source === "demo") {
-    return el("p", { class: "foot" }, "Sample positions. Start Options101 without --demo, with a read-only key, to see your own.", fee);
+    return el("p", { class: "foot" }, "Sample positions. Start Simple Options without --demo, with a read-only key, to see your own.", fee);
   }
   const k = data.key;
   let expiry = " It does not expire.";
@@ -1799,7 +1799,7 @@ async function runFinder() {
     if (seq !== finderSeq) return;
     // the page is served fresh from disk, so it can be newer than a server started earlier
     const old = e.message === "Not Found";
-    const message = old ? "Restart Options101 to use the trade finder: the server running now is older than this page." : e.message;
+    const message = old ? "Restart Simple Options to use the trade finder: the server running now is older than this page." : e.message;
     state.finder = { ...state.finder, running: false, error: { message, retry: !old } };
     $("finder-status").textContent = `The search did not run: ${message}`;
   }

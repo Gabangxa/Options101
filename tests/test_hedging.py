@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, greeks, price, year_fraction
-from cryptoptions.hedging import (
+from simple_options import OptionType, greeks, price, year_fraction
+from simple_options.hedging import (
     HedgeCosts,
     HedgeRule,
     Summary,
@@ -16,8 +16,8 @@ from cryptoptions.hedging import (
     simulate,
     whole_days_left,
 )
-from cryptoptions.market import BybitSource, DemoSource, parse_hourly_klines
-from cryptoptions.position import Leg, Position
+from simple_options.market import BybitSource, DemoSource, parse_hourly_klines
+from simple_options.position import Leg, Position
 
 NOW = datetime(2026, 10, 24, 8, tzinfo=timezone.utc)
 F = 100_000.0

@@ -63,7 +63,7 @@ class AnalyzeIn(BaseModel):
     include_fees: bool = True
     fee_rate_pct: float = Field(0.03, ge=0, le=1)   # trading fee rate, percent of the index price
     entry_fees: float | None = Field(None, ge=0, le=1e9)   # what was paid to open a position already held
-    # how each leg's IV responds when the what-if price moves; see cryptoptions.smile
+    # how each leg's IV responds when the what-if price moves; see simple_options.smile
     vol_rule: VolRule = VolRule.SKEW
 
 
@@ -172,7 +172,7 @@ def create_app(
     deribit = DemoDeribit() if demo else DeribitSource()
     if account is None and demo:
         account = DemoAccount(source)
-    app = FastAPI(title="Options101", docs_url="/api/docs", redoc_url=None)
+    app = FastAPI(title="Simple Options", docs_url="/api/docs", redoc_url=None)
     if allowed_hosts:
         # A web page on another site can point its own name at 127.0.0.1 and then read this
         # app as if it were that site (DNS rebinding). Answering only to the names the app is
@@ -368,7 +368,7 @@ def create_app(
         }
         premium = held.side * held.size * held.avg_price
         if option is None:
-            leg.update(reason=f"{held.symbol} is not an option symbol Options101 can read.", paid=premium)
+            leg.update(reason=f"{held.symbol} is not an option symbol Simple Options can read.", paid=premium)
             return leg
         try:
             entry = account.entry(held)
@@ -460,7 +460,7 @@ def create_app(
             if not info.read_only:
                 return {
                     "connected": False, "reason": "not_read_only", "key": key_out(info),
-                    "message": "This API key is allowed to trade. Options101 only reads your account, so "
+                    "message": "This API key is allowed to trade. Simple Options only reads your account, so "
                                "create a read-only key on Bybit and use that one instead.",
                 }
             held = from_source(account.positions, "Bybit returned no positions.")

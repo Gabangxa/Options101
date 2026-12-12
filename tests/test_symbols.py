@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, from_millis, parse_symbol, year_fraction
+from simple_options import OptionType, from_millis, parse_symbol, year_fraction
 
 
 def test_current_format_with_settle_coin():

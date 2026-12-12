@@ -3,11 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, price
-from cryptoptions.black76 import norm_cdf
-from cryptoptions.market import DemoSource
-from cryptoptions.position import Leg, Position
-from cryptoptions.smile import Smile, VolRule
+from simple_options import OptionType, price
+from simple_options.black76 import norm_cdf
+from simple_options.market import DemoSource
+from simple_options.position import Leg, Position
+from simple_options.smile import Smile, VolRule
 
 NOW = datetime(2026, 12, 7, 8, tzinfo=timezone.utc)
 EXP = NOW + timedelta(days=30)

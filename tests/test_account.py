@@ -12,8 +12,8 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from cryptoptions import price  # noqa: E402
-from cryptoptions.account import (  # noqa: E402
+from simple_options import price  # noqa: E402
+from simple_options.account import (  # noqa: E402
     AccountError,
     BybitAccount,
     Credentials,
@@ -23,9 +23,9 @@ from cryptoptions.account import (  # noqa: E402
     find_credentials,
     sign,
 )
-from cryptoptions.app.server import create_app  # noqa: E402
-from cryptoptions.market import DemoSource  # noqa: E402
-from cryptoptions.symbols import parse_symbol, year_fraction  # noqa: E402
+from simple_options.app.server import create_app  # noqa: E402
+from simple_options.market import DemoSource  # noqa: E402
+from simple_options.symbols import parse_symbol, year_fraction  # noqa: E402
 
 KEY, SECRET = "testkey0000abcd", "never-show-this-secret"
 NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
@@ -292,9 +292,9 @@ def test_an_unauthorised_answer_without_a_body_still_reads_as_advice(account):
 
 def test_without_a_key_the_panel_says_how_to_connect(fake_bybit):
     url, state = fake_bybit
-    data = TestClient(create_app(demo=False, env_file=Path("/home/me/Options101/.env"))).get("/api/account").json()
+    data = TestClient(create_app(demo=False, env_file=Path("/home/me/simple-options/.env"))).get("/api/account").json()
     assert data["connected"] is False and data["reason"] == "no_key"
-    assert data["env_file"] == "/home/me/Options101/.env"     # where to put a key
+    assert data["env_file"] == "/home/me/simple-options/.env"     # where to put a key
     assert state["requests"] == []
 
 

@@ -3,10 +3,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, greeks, year_fraction
-from cryptoptions.deribit import DeribitError, DeribitSource, VenueInterest, parse_name
-from cryptoptions.market import BybitSource, PerpCrowd, Reading, build_chain
-from cryptoptions.marketread import (
+from simple_options import OptionType, greeks, year_fraction
+from simple_options.deribit import DeribitError, DeribitSource, VenueInterest, parse_name
+from simple_options.market import BybitSource, PerpCrowd, Reading, build_chain
+from simple_options.marketread import (
     StrikeInterest,
     iv_at_delta,
     lookback_days,

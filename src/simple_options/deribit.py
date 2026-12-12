@@ -2,7 +2,7 @@
 
 Deribit holds most of the crypto option market's open contracts (about twelve
 times Bybit's in BTC, December 2026), so where traders are positioned is read
-from both exchanges. Options101 only reads here; nothing is ever traded on Deribit.
+from both exchanges. Simple Options only reads here; nothing is ever traded on Deribit.
 
 Deribit lists BTC and ETH options settled in the coin itself (``BTC-18DEC26-50000-C``)
 and, for these and several other coins, options settled in USDC
@@ -109,7 +109,7 @@ class DeribitSource:
 
     def _get(self, method: str, params: dict):
         url = f"{self.base_url}/public/{method}?{urllib.parse.urlencode(params)}"
-        req = urllib.request.Request(url, headers={"User-Agent": "options101/0.2"})
+        req = urllib.request.Request(url, headers={"User-Agent": "simple-options/0.2"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             try:
                 body = json.load(resp)

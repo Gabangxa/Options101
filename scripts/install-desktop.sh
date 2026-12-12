@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Install Options101 as a desktop app for this user, on Linux with systemd:
+# Install Simple Options as a desktop app for this user, on Linux with systemd:
 #
-#   - a background service, options101.service, that runs the app from login on 127.0.0.1:8000
-#   - an "Options101" entry in the applications menu that opens it in its own window
-#   - an `options101` command that does the same from any folder
+#   - a background service, simple-options.service, that runs the app from login on 127.0.0.1:8000
+#   - a "Simple Options" entry in the applications menu that opens it in its own window
+#   - a `simple-options` command that does the same from any folder
 #
 #   scripts/install-desktop.sh              install, or update after moving the repository
 #   scripts/install-desktop.sh --uninstall  remove all three
 #
 # Everything goes in your home folder; no sudo. The command and the icon are links into this
 # repository, so `git pull` updates them. After a pull that changes Python code, restart the
-# service: systemctl --user restart options101
+# service: systemctl --user restart simple-options
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd -P)"
-NAME=options101
+NAME=simple-options
 PORT=8000
-LAUNCHER="$REPO/scripts/options101-launch"
-ICON_SRC="$REPO/src/cryptoptions/app/static/icon.svg"
+LAUNCHER="$REPO/scripts/simple-options-launch"
+ICON_SRC="$REPO/src/simple_options/app/static/icon.svg"
 UNIT="$HOME/.config/systemd/user/$NAME.service"
 BIN="$HOME/.local/bin/$NAME"
 APPS="$HOME/.local/share/applications"
@@ -27,7 +27,7 @@ ICON="$HOME/.local/share/icons/hicolor/scalable/apps/$NAME.svg"
 die() { echo "$*" >&2; exit 1; }
 running() { curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/api/status"; }
 
-# ~/.local/bin/options101 may be something else, such as a pipx install: never replace or
+# ~/.local/bin/simple-options may be something else, such as a pipx install: never replace or
 # remove it unless it is this repository's launcher.
 bin_is_ours() { [ ! -e "$BIN" ] && [ ! -L "$BIN" ] || [ "$(readlink -f "$BIN")" = "$LAUNCHER" ]; }
 
@@ -37,8 +37,29 @@ uninstall() {
   if bin_is_ours; then rm -f "$BIN"; else echo "Left $BIN alone: it is not this repository's launcher."; fi
   systemctl --user daemon-reload
   update-desktop-database "$APPS" 2>/dev/null || true
-  echo "Removed the Options101 service, menu entry, icon and command."
+  echo "Removed the Simple Options service, menu entry, icon and command."
   echo "Its window settings are in ~/.local/share/$NAME; delete that folder too if you want them gone."
+}
+
+# Before December 2026 the app was called Options101 and this installed options101.service, an
+# `options101` command and menu entry, and the cryptoptions package. Those would run a second
+# copy of the app from a command that no longer exists, so they go.
+remove_old_name() {
+  local old=options101
+  if [ -e "$HOME/.config/systemd/user/$old.service" ]; then
+    systemctl --user disable --now "$old.service" 2>/dev/null || true
+    rm -f "$HOME/.config/systemd/user/$old.service" "$APPS/$old.desktop" \
+      "$HOME/.local/share/icons/hicolor/scalable/apps/$old.svg"
+    # the old command was a link to this repository's launcher under its old name
+    if [ "$(readlink "$HOME/.local/bin/$old" 2>/dev/null)" = "$REPO/scripts/options101-launch" ]; then
+      rm -f "$HOME/.local/bin/$old"
+    fi
+    echo "Removed the Options101 service, menu entry and command: the app is now Simple Options."
+    echo "The old window settings in ~/.local/share/$old are no longer used; delete that folder if you like."
+  fi
+  if [ -x "$REPO/.venv/bin/pip" ]; then
+    "$REPO/.venv/bin/pip" uninstall --quiet --yes cryptoptions >/dev/null 2>&1 || true
+  fi
 }
 
 install() {
@@ -46,8 +67,9 @@ install() {
   systemctl --user show-environment >/dev/null 2>&1 || die "This needs systemd user services (systemctl --user)."
   command -v curl >/dev/null || die "This needs curl: sudo apt install curl"
   bin_is_ours || die "$BIN already exists and is not this repository's launcher. Move it away and run this again."
+  remove_old_name
 
-  if [ ! -x "$REPO/.venv/bin/options101" ]; then
+  if [ ! -x "$REPO/.venv/bin/simple-options" ]; then
     echo "Setting up the app's Python environment in $REPO/.venv (first time only)..."
     python3 -m venv "$REPO/.venv" || die "Could not create it. On Ubuntu, Debian and Mint: sudo apt install python3-venv"
     "$REPO/.venv/bin/pip" install --quiet -e "$REPO[app]"
@@ -60,14 +82,14 @@ install() {
 
   cat >"$UNIT" <<EOF
 [Unit]
-Description=Options101 crypto options desk on http://127.0.0.1:$PORT (read-only)
+Description=Simple Options crypto options desk on http://127.0.0.1:$PORT (read-only)
 
 [Service]
 Type=simple
 # The app reads your Bybit key from .env in the folder it starts in.
 WorkingDirectory=$REPO
 Environment=PYTHONUNBUFFERED=1
-ExecStart="$REPO/.venv/bin/options101" --no-browser --port $PORT
+ExecStart="$REPO/.venv/bin/simple-options" --no-browser --port $PORT
 Restart=on-failure
 RestartSec=5
 
@@ -79,7 +101,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Options101
+Name=Simple Options
 GenericName=Crypto options desk
 Comment=Bybit crypto options: prices, what-ifs and trade ideas
 Exec="$BIN"
@@ -88,13 +110,13 @@ Terminal=false
 Categories=Office;Finance;
 Keywords=options;crypto;bybit;
 StartupNotify=true
-StartupWMClass=Options101
+StartupWMClass=SimpleOptions
 EOF
   if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$DESKTOP"; fi
   update-desktop-database "$APPS" 2>/dev/null || true
 
   if running && ! systemctl --user is-active --quiet "$NAME.service"; then
-    echo "Note: a copy of Options101 started by hand is using port $PORT. The service takes over"
+    echo "Note: a copy of Simple Options started by hand is using port $PORT. The service takes over"
     echo "within a few seconds of it stopping."
   fi
   systemctl --user daemon-reload
@@ -107,7 +129,7 @@ EOF
   done
   running || echo "The service has not answered yet. If it does not, see why with: journalctl --user -u $NAME -n 50"
 
-  echo "Installed Options101:"
+  echo "Installed Simple Options:"
   echo "  - it runs in the background from login, on http://127.0.0.1:$PORT"
   echo "  - open it from the applications menu, or type: $NAME"
   echo "  - stop or restart it: systemctl --user stop $NAME, systemctl --user restart $NAME"

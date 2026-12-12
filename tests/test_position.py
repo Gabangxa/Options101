@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, price
-from cryptoptions.position import Leg, Position, PositionError
+from simple_options import OptionType, price
+from simple_options.position import Leg, Position, PositionError
 
 NOW = datetime(2026, 10, 24, 8, tzinfo=timezone.utc)
 EXP = NOW + timedelta(days=30)
@@ -55,7 +55,7 @@ def test_iv_change_moves_value():
 
 
 def test_probability_matches_lognormal_for_single_call():
-    from cryptoptions.black76 import norm_cdf
+    from simple_options.black76 import norm_cdf
     import math
     p = Position([leg("C", 110_000)])
     be = p.breakevens()[0]
@@ -83,7 +83,7 @@ def test_rejects_mixed_expiries():
 
 # ---- fees -------------------------------------------------------------------
 
-from cryptoptions.position import FeeSchedule  # noqa: E402
+from simple_options.position import FeeSchedule  # noqa: E402
 
 
 def test_fee_formulas_match_bybit_examples():

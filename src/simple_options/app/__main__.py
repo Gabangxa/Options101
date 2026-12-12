@@ -1,7 +1,7 @@
-"""Start the Options101 web app.
+"""Start the Simple Options web app.
 
-    python3 -m cryptoptions.app            # live Bybit data
-    python3 -m cryptoptions.app --demo     # sample data, works offline
+    python3 -m simple_options.app            # live Bybit data
+    python3 -m simple_options.app --demo     # sample data, works offline
 
 Your option positions are read from Bybit when a read-only API key is set, in
 BYBIT_API_KEY and BYBIT_API_SECRET or in a .env file in the folder you start from.
@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="python3 -m cryptoptions.app", description="Options101 web app")
+    ap = argparse.ArgumentParser(prog="python3 -m simple_options.app", description="Simple Options web app")
     ap.add_argument("--demo", action="store_true", help="use sample data instead of live Bybit prices")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
@@ -47,7 +47,7 @@ def main() -> None:
         print(f"Warning: anyone who can reach {args.host}:{args.port} can see your Bybit positions.")
 
     url = f"http://{args.host}:{args.port}/"
-    print(f"Options101 running at {url} ({'demo data' if args.demo else 'live Bybit data'}). Press Ctrl+C to stop.")
+    print(f"Simple Options running at {url} ({'demo data' if args.demo else 'live Bybit data'}). Press Ctrl+C to stop.")
     if not args.no_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     loopback = args.host in ("127.0.0.1", "localhost")

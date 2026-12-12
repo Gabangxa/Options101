@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from cryptoptions import DAYS_PER_YEAR, OptionType, delta, greeks, implied_vol, intrinsic, price
-from cryptoptions.black76 import norm_cdf
+from simple_options import DAYS_PER_YEAR, OptionType, delta, greeks, implied_vol, intrinsic, price
+from simple_options.black76 import norm_cdf
 
 CASES = [
     # forward, strike, t (years), vol, rate

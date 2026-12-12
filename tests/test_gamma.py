@@ -3,10 +3,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from cryptoptions import OptionType, price
-from cryptoptions.gamma import breakeven_move, daily_moves_pct, gross_gamma, realized_vol, rms_move_pct
-from cryptoptions.market import BybitSource, DemoSource, parse_daily_klines
-from cryptoptions.position import Leg, Position
+from simple_options import OptionType, price
+from simple_options.gamma import breakeven_move, daily_moves_pct, gross_gamma, realized_vol, rms_move_pct
+from simple_options.market import BybitSource, DemoSource, parse_daily_klines
+from simple_options.position import Leg, Position
 
 NOW = datetime(2026, 10, 24, 8, tzinfo=timezone.utc)
 EXP = NOW + timedelta(days=30)
